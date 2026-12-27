@@ -805,3 +805,28 @@ def test_window_query_asks_for_windows_only_with_a_short_timeout():
     assert reply["covers"] == [TARGET_WINDOW] and s.ax_windows == [TARGET_WINDOW] and s.ax_frame == [1280, 831]
     kind, timeout, data = sent[0]
     assert kind == "ax.query" and data["windows_only"] is True and timeout <= 0.5
+
+
+def test_windows_cli_looks_at_the_result_before_accepting_done(monkeypatch):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "windows")
+    decider = FakeDecider({"risk": 0, "step_done": 0.5})  # what the local decider answers
+    decider.name = "local"
+    brain, provider, _, _ = make(
+        ['click 10 10\ndone "too early"\n', 'done "seen"\n'],
+        decider=decider,
+        platform="windows",
+        windows_cli=True,
+        dry_run=False,
+        app_response_timeout_s=0.01,
+    )
+
+    async def changed():
+        return False  # the screen reacted to the click
+
+    brain._settle = changed
+    result = asyncio.run(brain.run("Open the folder"))
+    assert (result.status, result.summary) == ("done", "seen")
+    assert len(provider.calls) == 2
+

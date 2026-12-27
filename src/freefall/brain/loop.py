@@ -5473,6 +5473,24 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                # A live Windows run with the local decider has nothing that
+                # can see the screen: a done written beside the actions it
+                # claims is a guess. The model looks at the result first.
+                if (
+                    self.cfg.windows_cli
+                    and not self.cfg.dry_run
+                    and self._turn_actions
+                    and getattr(self.decider, "name", "") == "local"
+                    and turn < self.cfg.max_turns
+                ):
+                    self.print("checking the result on a new screenshot before done")
+                    self.feedback.append(
+                        "You wrote done in the same reply as your actions, before seeing their result. Look at "
+                        "this screenshot. If it shows the whole task finished, reply with done alone. "
+                        "Otherwise do the next step, without done."
+                    )
+                    self._done_summary = None
+                    continue
                 # Dry-run ends as done without a verdict, so it has nothing to gain.
                 retry_until = None if self.cfg.dry_run else start + self.cfg.max_seconds
                 p = await self._verify_done(summary, retry_until) if self.cfg.verify_done else None
