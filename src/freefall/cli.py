@@ -1,4 +1,4 @@
-"""freefall run | doctor | replay | bench | serve | mcp | update"""
+"""freefall run | doctor | keys | replay | bench | serve | mcp | update"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__, app_status
-from .config import Config, ConfigError, load_config, split_spec
+from .config import DEFAULT_KEY_ENVS, Config, ConfigError, load_config, split_spec
 from .platforms import THIS_COMPUTER
 
 DEFAULT_PING_MODELS = {
@@ -418,6 +418,12 @@ KEY_ENV_FOR = {
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
+    "openai-compatible": "OPENAI_COMPATIBLE_API_KEY",
+    "ollama": "OLLAMA_API_KEY",
+    "deepgram": "DEEPGRAM_API_KEY",
+    "typesafe": "TYPESAFE_API_KEY",
+    "dashscope": "DASHSCOPE_API_KEY",
+    "dexter": "FREEFALL_DEXTER_KEY",
 }
 
 # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
@@ -479,12 +485,18 @@ def selected_key_report(cfg: Config, app_provider: str | None, app_key_saved: bo
     else:
         env = " or ".join(cfg.key_envs.get(key_vendor, [])) or f"a {key_vendor} key"
         src = cfg.api_key_source(key_vendor)
-        lines.append(
-            f"Selected model: {cfg.provider}. Its key {env} is available here (from ${src})."
-            if src
-            else f"Selected model: {cfg.provider}. FAIL: its key {env} is NOT set in this terminal, so every "
-            "request to a brain started here fails."
-        )
+        if src:
+            where = (
+                "from Windows Credential Manager"
+                if cfg.api_key_origin(key_vendor) == "credential-manager"
+                else f"from ${src}"
+            )
+            lines.append(f"Selected model: {cfg.provider}. Its key {env} is available here ({where}).")
+        else:
+            lines.append(
+                f"Selected model: {cfg.provider}. FAIL: its key {env} is NOT set in this terminal, so every "
+                "request to a brain started here fails."
+            )
     if app_provider:
         account = KEY_ENV_FOR.get(APP_PROVIDERS.get(app_provider.lower(), ""))
         if account is None:
@@ -622,8 +634,9 @@ def _model_fixes(
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
         fixes.append(
-            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
-            "For an offline demo run freefall run --provider fake:demo --text hi"
+            "No model is reachable. Save a key with freefall keys set openai in a terminal (or another vendor: "
+            "freefall keys list), or start Ollama. For an offline demo run "
+            "freefall run --provider fake:demo --text hi"
         )
     elif not usable:
         fixes.append(
@@ -641,7 +654,15 @@ def _model_fixes(
         env = KEY_ENV_FOR.get(key_vendor, f"the {key_vendor} key")
         alt = next((DEFAULT_PING_MODELS[v] for v in DEFAULT_PING_MODELS if v in key_vendors), None)
         hint = f", or use a model you have a key for: --provider {alt}" if alt else ""
-        fix = f"The configured model {cfg.provider} needs {env}, which is not set. Set {env} in your environment{hint}."
+        if sys.platform == "win32":
+            names = cfg.key_envs.get(key_vendor) or []
+            save_env = names[0] if names else env
+            fix = (
+                f"The configured model {cfg.provider} needs {env}, which is not set. Save it with "
+                f"freefall keys set {save_env}{hint}, or set {env} in your environment."
+            )
+        else:
+            fix = f"The configured model {cfg.provider} needs {env}, which is not set. Set {env} in your environment{hint}."
         app_name = app[0]
         if app_name and APP_PROVIDERS.get(app_name.lower()) != key_vendor:
             fix += f" This is only for a brain you start in this terminal: Freefall.app uses {app_name}."
@@ -678,9 +699,10 @@ def doctor_notes(cfg: Config) -> list[str]:
         # The variable this checker reads (GEMINI_API_KEY for gemini-decision).
         vendor = _key_vendor(cfg.decider) or "openai"
         env = (cfg.key_envs.get(vendor) or [KEY_ENV_FOR.get(vendor, "OPENAI_API_KEY")])[0]
+        save = f" or save it with freefall keys set {env}" if sys.platform == "win32" else ""
         notes.append(
             f"The safety checker {cfg.decider} has no key, so Freefall uses the offline 'local' checker. "
-            f"That works; set {env} for a smarter one."
+            f"That works; set {env}{save} for a smarter one."
         )
     return notes
 
@@ -841,7 +863,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
     print()
-    print_report("Provider keys (env var names only, values never printed):")
+    print_report("Provider keys (names only, values never printed):")
     for vendor in (
         "openai",
         "anthropic",
@@ -854,7 +876,12 @@ def cmd_doctor(args) -> int:
         "deepgram",
     ):
         src = cfg.api_key_source(vendor)
-        status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
+        if src and cfg.api_key_origin(vendor) == "credential-manager":
+            status = f"saved in Windows Credential Manager ({src})"
+        elif src:
+            status = f"found in ${src}"
+        else:
+            status = "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print_report(status, first=f"  {vendor:<18} ", rest=" " * 20)
     print("\nLocal OpenAI-compatible servers:")
     local = asyncio.run(_local_servers(cfg))
@@ -1047,6 +1074,8 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
+    windows = sys.platform == "win32"
+
     def new_brain() -> Brain:
         # One brain and one safety gate per task of a task list, as the app
         # session does: what one task was allowed never counts for the next,
@@ -1064,12 +1093,12 @@ async def _run_async(args, cfg: Config) -> int:
             killswitch=killswitch,
             printer=out,
             cursor=cursor_position,
-            ax_chain=None if sys.platform == "win32" else element_chain,
+            ax_chain=None if windows else element_chain,
             # Keyboard lines after a terminal confirmation go back to the target
             # app first (issue #236). Live only: dry-run never asks.
             front_app=make_front_app() if live else None,
             config=BrainConfig(
-                max_turns=cfg.turns_for("drive" if live else "dry-run"),
+                max_turns=cfg.turns_for("windows-live" if live and windows else "drive" if live else "dry-run"),
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
                 frames_per_turn=cfg.frames_per_turn,
@@ -1078,6 +1107,7 @@ async def _run_async(args, cfg: Config) -> int:
                 language=cfg.stt_language,
                 dry_run=not live,
                 show_events=not args.quiet,
+                windows_cli=windows,
             ),
         )
 
@@ -1659,7 +1689,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
     mode.add_argument("--live", action="store_true", help="inject real input")
     r.add_argument("--yes-live", action="store_true", help="skip the interactive live-mode confirmation")
-    r.add_argument("--max-turns", type=int, help="turn limit (default: 10 with --live, 6 in dry-run)")
+    r.add_argument(
+        "--max-turns",
+        type=int,
+        help="turn limit (default: 24 with Windows --live, 10 with --live elsewhere, 6 in dry-run)",
+    )
     r.add_argument("--fps", type=float)
     r.add_argument("--runs-dir")
     r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
@@ -1766,6 +1800,25 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    keys = sub.add_parser(
+        "keys",
+        help="save API keys for this Windows user in Credential Manager, or list/remove them",
+    )
+    ksub = keys.add_subparsers(dest="keys_cmd")
+    ksub.add_parser("list", help="show which keys are saved or set in this environment (names only, never values)")
+    kset = ksub.add_parser(
+        "set",
+        help="save a key: freefall keys set openai (prompts with hidden typing; a vendor name or env var name)",
+    )
+    kset.add_argument(
+        "target",
+        help="vendor name (openai, anthropic, gemini, openrouter, deepseek, vercel, ...) or env var name (OPENAI_API_KEY)",
+    )
+    kset.add_argument("--stdin", action="store_true", help="read the key from standard input instead of prompting")
+    krm = ksub.add_parser("remove", help="remove a saved key: freefall keys remove openai")
+    krm.add_argument("target", help="vendor name or env var name")
+    keys.set_defaults(func=cmd_keys)
     return p
 
 
@@ -1869,6 +1922,129 @@ def _notes_json(args, cfg, store) -> int:
     return 0 if out["ok"] else 1
 
 
+# ---------------------------------------------------------------- keys
+def _key_env_name(target: str) -> str:
+    """Env var name for a `freefall keys` target: a vendor name (openai,
+    openrouter, vercel, openai-compatible, ...) or an env var such as
+    OPENAI_API_KEY, or a custom name with an underscore."""
+    from . import key_store
+
+    raw = (target or "").strip()
+    if not raw:
+        raise key_store.KeyStoreError(
+            "name a vendor (openai, anthropic, gemini, openrouter, deepseek, vercel, ...) "
+            "or an env var such as OPENAI_API_KEY"
+        )
+    known = {name for names in DEFAULT_KEY_ENVS.values() for name in names}
+    if raw.lower() in DEFAULT_KEY_ENVS:
+        return key_store.canonical_env(DEFAULT_KEY_ENVS[raw.lower()][0])
+    if raw.upper() in known or "_" in raw or raw.isupper():
+        return key_store.canonical_env(raw)
+    raise key_store.KeyStoreError(
+        f"unknown key name {raw!r}: name a vendor ({', '.join(DEFAULT_KEY_ENVS)}) or an env var such as OPENAI_API_KEY"
+    )
+
+
+def _keys_list() -> int:
+    """Where each known vendor's key comes from, names only, never values."""
+    from . import key_store
+
+    saved = set(key_store.accounts())
+    known = {name for names in DEFAULT_KEY_ENVS.values() for name in names}
+    print("Keys (names only, values are never shown):")
+    for vendor, names in DEFAULT_KEY_ENVS.items():
+        in_env = [n for n in names if os.environ.get(n)]
+        in_store = [n for n in names if n in saved]
+        if in_env:
+            state = f"set in this environment ({', '.join(in_env)}; takes precedence over a saved key)"
+            if in_store:
+                state += f"; also saved ({', '.join(in_store)})"
+        elif in_store:
+            state = f"saved in Windows Credential Manager ({', '.join(in_store)})"
+        else:
+            state = "not saved"
+        print(f"  {vendor:<18} {names[0]:<24} {state}")
+    for name in sorted(saved - known):
+        print(f"  {'':<18} {name:<24} saved in Windows Credential Manager")
+    if not saved:
+        print("No keys are saved for this Windows user yet. Save one with: freefall keys set openai")
+    return 0
+
+
+def _stdin_key(name: str) -> str:
+    from . import key_store
+
+    if sys.stdin is None or sys.stdin.isatty():
+        raise key_store.KeyStoreError(
+            "--stdin expects the key on standard input, for example: "
+            f"Get-Content key.txt | freefall keys set {name} --stdin. Without --stdin, Freefall prompts with hidden typing"
+        )
+    return sys.stdin.readline().rstrip("\r\n")
+
+
+def cmd_keys(args) -> int:
+    """Save, list or remove API keys for this Windows user in Credential Manager.
+    Values are read with hidden typing (or --stdin) and are never printed."""
+    from . import key_store
+
+    if not key_store.available():
+        print(
+            "error: saving API keys with 'freefall keys' is only available on Windows. On macOS, paste keys in "
+            "Freefall > Settings > Models (login Keychain); elsewhere use the key's environment variable.",
+            file=sys.stderr,
+        )
+        return 2
+    action = getattr(args, "keys_cmd", None) or "list"
+    try:
+        if action == "list":
+            return _keys_list()
+        name = _key_env_name(args.target)
+        if action == "remove":
+            if key_store.delete(name):
+                print(f"Removed {name} from Windows Credential Manager.")
+                if os.environ.get(name):
+                    print(
+                        f"note: {name} is still set in this environment, and Freefall uses an environment variable "
+                        "before a saved key. Remove it there too if you meant to stop using that key."
+                    )
+                return 0
+            print(f"No saved key for {name} in Windows Credential Manager.")
+            return 1
+        if action != "set":
+            raise key_store.KeyStoreError(f"unknown keys action {action!r}")
+        if getattr(args, "stdin", False):
+            value = _stdin_key(name)
+        else:
+            if sys.stdin is None or not sys.stdin.isatty():
+                # getpass would fall back to echoed input without a terminal.
+                raise key_store.KeyStoreError(
+                    f"hidden typing needs a terminal. Run freefall keys set {name} in a terminal, "
+                    f"or pipe the key with: freefall keys set {name} --stdin"
+                )
+            import getpass
+
+            try:
+                value = getpass.getpass(f"Paste the API key for {name} (typing is hidden): ")
+            except (EOFError, KeyboardInterrupt):
+                print("\nerror: no key entered; nothing was saved", file=sys.stderr)
+                return 2
+        key_store.save(name, value)
+        print(f"Saved {name} in Windows Credential Manager for this Windows user (the value is never shown).")
+        print(
+            f"Freefall uses it whenever {name} is not set in the environment. "
+            "Restart any running brain and Freefall so they pick it up."
+        )
+        if os.environ.get(name):
+            print(
+                f"note: {name} is also set in this environment, and an environment variable takes precedence "
+                "over the saved key."
+            )
+        return 0
+    except (key_store.KeyStoreError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
 # Speech-to-text a planner's own key can pay for, used by an app-started
 # brain when the configured one (OpenAI by default) has no key.
 PLANNER_STT = {"deepseek": "deepseek:asr", "gemini": "gemini:gemini-3.5-flash-lite"}
@@ -1910,10 +2086,12 @@ def serve_notes(cfg: Config) -> list[str]:
                 "until you paste it in Settings > Models or pick another model"
             )
         elif sys.platform == "win32":
+            names = cfg.key_envs.get(key_vendor or "") or []
+            save_env = names[0] if names else env
             notes.append(
-                f"model {cfg.provider} needs {env}, which is not set. Tasks will fail until you add "
-                f"{env} to your user environment variables and restart both the brain and Freefall, "
-                "or pick another model."
+                f"model {cfg.provider} needs {env}, which is not set. Tasks will fail until you save it with "
+                f"freefall keys set {save_env} (it asks for the key with hidden typing) or add {env} to your "
+                "user environment variables, then restart both the brain and Freefall, or pick another model."
             )
         else:
             note = (
@@ -1925,9 +2103,15 @@ def serve_notes(cfg: Config) -> list[str]:
             notes.append(note)
     elif key_vendor is not None:
         src = cfg.api_key_source(key_vendor)
-        supplied = set(filter(None, (from_app or "").split(",")))
-        where = "from Freefall.app (Keychain)" if src in supplied else "from this environment"
-        notes.append(f"model {cfg.provider} uses {src}, {where}")
+        if src:
+            supplied = set(filter(None, (from_app or "").split(",")))
+            if src in supplied:
+                where = "from Freefall.app (Keychain)"
+            elif cfg.api_key_origin(key_vendor) == "credential-manager":
+                where = "from Windows Credential Manager"
+            else:
+                where = "from this environment"
+            notes.append(f"model {cfg.provider} uses {src}, {where}")
     from .audio.languages import language_name
     from .audio.local_speech import LOCAL_VENDOR
 

@@ -3,8 +3,9 @@
 The v0.2.0 MSI had no setup screens and no Start menu entry: it copied files
 to Program Files and added bin\\ to PATH, so to a new user it looked like
 nothing happened. The installer now shows the license, its progress and a
-last page that names the install folder; a Start menu entry starts the brain
-and asks for tasks through a cmd launcher (no new program); and Apps and
+last page that names the install folder; Start menu entries for the terminal
+launcher (freefall.cmd, run by cmd.exe) and for the floating widget
+(bin\\freefall-widget.exe, built from clients\\windows\\widget); and Apps and
 features lists Freefall. The CI and release msi jobs install the built MSI,
 check all of that and remove it (check-msi.ps1). These tests read the files;
 the MSI is built and installed on Windows in CI.
@@ -48,14 +49,26 @@ def test_a_start_menu_entry_runs_the_launcher():
     pkg = wxs().find(f"{W}Package")
     menu = [d for d in pkg.findall(f"{W}StandardDirectory") if d.get("Id") == "ProgramMenuFolder"]
     assert len(menu) == 1
-    (comp,) = menu[0].findall(f"{W}Component")
-    (link,) = comp.findall(f"{W}Shortcut")
-    assert link.get("Name") == "Freefall" and link.get("Target") == "[INSTALLFOLDER]freefall.cmd"
-    assert link.get("WorkingDirectory") == "INSTALLFOLDER"
-    key = comp.find(f"{W}RegistryValue")
-    assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
+    comps = menu[0].findall(f"{W}Component")
+    links = {c.find(f"{W}Shortcut").get("Name"): c for c in comps if c.find(f"{W}Shortcut") is not None}
+    assert set(links) == {"Freefall", "Freefall Widget"}
     feature = pkg.find(f"{W}Feature")
-    assert comp.get("Id") in {r.get("Id") for r in feature.findall(f"{W}ComponentRef")}
+    refs = {r.get("Id") for r in feature.findall(f"{W}ComponentRef")}
+    for name, target in (
+        ("Freefall", "[INSTALLFOLDER]freefall.cmd"),
+        ("Freefall Widget", "[INSTALLFOLDER]bin\\freefall-widget.exe"),
+    ):
+        comp = links[name]
+        link = comp.find(f"{W}Shortcut")
+        assert link.get("Target") == target
+        assert link.get("WorkingDirectory") == "INSTALLFOLDER"
+        key = comp.find(f"{W}RegistryValue")
+        assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
+        assert comp.get("Id") in refs
+    # A registry value shared by both components would keep the second shortcut
+    # registered after uninstall.
+    names = [c.find(f"{W}RegistryValue").get("Name") for c in comps]
+    assert len(set(names)) == len(names)
 
 
 def test_the_installer_has_pages_and_says_where_freefall_went():
@@ -67,6 +80,7 @@ def test_the_installer_has_pages_and_says_where_freefall_went():
     # Set at run time in the UI sequence, so [INSTALLFOLDER] is the real folder.
     assert last.get("Sequence") == "ui" and last.get("After") == "CostFinalize"
     assert "[INSTALLFOLDER]" in last.get("Value") and "Start menu" in last.get("Value")
+    assert "Freefall Widget" in last.get("Value")
     assert len(last.get("Value")) <= 120, "the last page has room for about three short lines"
 
 
@@ -154,12 +168,29 @@ def test_the_build_pins_the_ui_extension_and_passes_the_license():
     assert "{\\rtf1\\ansi" in SCRIPT and ".Replace('{', '\\{').Replace('}', '\\}')" in SCRIPT
 
 
-def test_no_new_program_ships_for_the_start_menu():
-    # The only program the build copies in is the client; cmd.exe runs the launchers.
+def test_the_programs_are_the_client_and_the_widget():
+    # cmd.exe runs the launchers. The programs the package ships are the Rust
+    # client, copied from target\release, and the floating widget, built from
+    # clients\windows\widget by its own script (WPF on .NET Framework 4.8,
+    # which Windows 10 and 11 have, so no runtime ships).
     copied = re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT)
     assert copied == ["clients\\target\\release\\freefall-windows.exe"]
-    assert 'foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\\freefall-brain.cmd"))' in SCRIPT
+    # The widget is built after the client's import check and before the
+    # embeddable Python, and staged in bin\ next to the client.
+    widget_build = '& (Join-Path $Root "clients\\windows\\widget\\build-widget.ps1")'
+    assert widget_build in SCRIPT
+    assert '-Version $Version -OutDir (Join-Path $Stage "bin")' in SCRIPT
+    staged = SCRIPT.index(widget_build)
+    imports = SCRIPT.index('imports (Join-Path $Stage "bin\\freefall-windows.exe")')
+    assert imports < staged < SCRIPT.index("2/4 python.org")
+    assert (
+        'foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\\freefall-brain.cmd", "bin\\freefall.cmd"))'
+        in SCRIPT
+    )
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
+    widget_build = (ROOT / "clients/windows/widget/build-widget.ps1").read_text(encoding="utf-8")
+    assert "freefall-widget.exe.config" in widget_build and "OutDir" in widget_build
+    assert "--selftest" in widget_build and '"selftest ok"' in widget_build
 
 
 def test_freefall_brain_cmd_works_by_name_from_path():
@@ -180,12 +211,21 @@ def test_freefall_brain_cmd_works_by_name_from_path():
     assert '"%~dp0brain\\python\\python.exe" -I -B -m' in brain, (
         "resolves from its own folder, wherever it is called from"
     )
+    # `freefall keys set openai` (and list/remove, doctor, ...) by name from
+    # PATH: the shim runs the bundled brain's command line, isolated.
+    cli = (PKG / "bin" / "freefall.cmd").read_text(encoding="utf-8")
+    assert cli.isascii()
+    code = [ln.strip() for ln in cli.splitlines() if ln.strip() and not ln.strip().lower().startswith("rem")]
+    assert code == ["@echo off", '"%~dp0..\\brain\\python\\python.exe" -I -B -m freefall.cli %*']
     for needle in (
         '"bin\\freefall-brain.cmd"',
+        '"bin\\freefall.cmd"',
         '[Environment]::GetEnvironmentVariable("Path", "Machine")',
         "& where.exe $Name",
-        '@("freefall-brain.cmd", "freefall-windows.exe")',
+        '@("freefall.cmd", "freefall-brain.cmd", "freefall-windows.exe", "freefall-widget.exe")',
         'cmd.exe /d /c "freefall-brain.cmd --help"',
+        'cmd.exe /d /c "freefall.cmd keys list"',
+        "& $WidgetExe --selftest | Out-String",
         "$env:Path = $OldPath",
         # Public #1131: bin\ is on the machine PATH and gone after uninstall;
         # by name, from a folder with no launcher, the installed copy answers.
@@ -325,7 +365,12 @@ def test_ci_and_release_install_check_and_remove_the_msi():
     for needle in (
         'DisplayName -ceq "Freefall"',
         "Start Menu\\Programs\\Freefall.lnk",
+        "Start Menu\\Programs\\Freefall Widget.lnk",
         'Join-Path $InstallDir "freefall.cmd"',
+        'Join-Path $InstallDir "bin\\freefall-widget.exe"',
+        "freefall-widget.exe.config",
+        "the Freefall Widget Start menu entry is still there after uninstall",
+        'cmd.exe /d /c "freefall.cmd keys list"',
         "/qn",
         "/l*v",
         "-notin @(0, 3010, 1641)",

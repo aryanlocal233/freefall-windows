@@ -63,6 +63,14 @@ def test_the_msi_check_example_names_it():
     assert re.findall(r"out/Freefall-(\d+\.\d+\.\d+)-x64\.msi", script) == [VERSION]
 
 
+def test_the_windows_widget_carries_it():
+    widget = ROOT / "clients" / "windows" / "widget"
+    csproj = (widget / "Widget.csproj").read_text(encoding="utf-8")
+    assert re.findall(r"<Version>([^<]+)</Version>", csproj) == [VERSION]
+    manifest = (widget / "app.manifest").read_text(encoding="utf-8")
+    assert re.findall(r'<assemblyIdentity version="([^"]+)"', manifest) == [VERSION + ".0"]
+
+
 def test_the_release_workflow_refuses_a_tag_for_another_version():
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     job = re.search(r"(?ms)^  version:\n(.*?)(?=^  [\w-]+:\n)", text)

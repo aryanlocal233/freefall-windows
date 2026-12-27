@@ -352,6 +352,22 @@ def test_a_wait_line_ends_once_the_screen_has_changed_and_settled():
     assert brain.last_wait is not None and brain.last_wait.reason == "settled"
 
 
+def test_the_windows_cli_can_wait_longer_than_one_second(monkeypatch):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "windows")
+    brain, provider, _, _ = make(
+        'wait 1200\ndone "waited"\n',
+        platform="windows",
+        windows_cli=True,
+    )
+    result, took = run_with_changes(brain, 0)
+    assert result.status == "done" and took >= 1.2
+    assert [t.command for t in result.timings] == ["wait 1200", 'done "waited"']
+    prompt = provider.calls[0]["messages"][0].content
+    assert 'open "https://example.com"' in prompt and "(max 10000)" in prompt
+
+
 def test_a_wait_line_on_a_still_screen_lasts_its_ms_as_before():
     # A still screen alone never ends it: a page that went blank looks still too.
     for changes in (0, 1):

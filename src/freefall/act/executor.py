@@ -63,8 +63,20 @@ class Executor:
             res.error = "element commands need a client with an element table"
             return res
         if cmd.verb == "open" and self.live:
-            # Opening apps and folders is done by the Freefall app client.
-            res.error = "open needs the Freefall app client"
+            open_link = getattr(self.backend, "open_default_link", None)
+            if open_link is None:
+                res.error = "open needs the Freefall app client"
+            elif self.killswitch.stopped:
+                res.error = "stopped by kill switch"
+            else:
+                try:
+                    res.opened_kind = open_link(cmd.args["text"])
+                except ValueError as exc:
+                    res.error = str(exc)
+                except OSError as exc:
+                    res.error = f"Windows could not open the link with its default app: {exc.strerror or 'open failed'}"
+                res.posted_t = self.clock.now()
+                res.injected = res.error is None
             return res
         if cmd.verb == "copy" and self.live:
             res.error = "copy needs the Freefall app client"

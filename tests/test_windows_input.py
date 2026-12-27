@@ -5,6 +5,7 @@ Nothing here calls SendInput: tests stay offline and inject no real input.
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import sys
 from types import SimpleNamespace
@@ -48,6 +49,46 @@ def test_key_map_covers_shared_key_names():
     assert W.VK_NAMES["cmd"] == 0x5B  # Windows key
     assert W.VK_NAMES["option"] == 0xA4  # Alt
     assert W.VK_NAMES["escape"] == 0x1B and W.VK_NAMES["return"] == 0x0D
+
+
+def test_windows_executor_opens_valid_links_only_in_live_mode(backend, monkeypatch):
+    from brain_host import as_brain_host
+
+    from freefall.act import windows
+    from freefall.act.executor import Executor
+    from freefall.clock import SessionClock
+    from freefall.commands import Command, parse_line
+    from freefall.safety.gate import SafetyGate
+
+    as_brain_host(monkeypatch, "windows")
+    opened = []
+    monkeypatch.setattr(windows.os, "startfile", lambda address, verb: opened.append((address, verb)), raising=False)
+    instance, _ = backend
+    clock = SessionClock()
+    live = Executor(instance, clock, live=True)
+    dry = Executor(instance, clock)
+    gate = SafetyGate(platform="windows", live=True)
+
+    async def run():
+        for address, kind in (
+            ("https://www.youtube.com/results?search_query=music", "url"),
+            ("mailto:me@example.org?subject=Draft", "draft"),
+        ):
+            cmd = parse_line(f'open "{address}"')
+            assert (await gate.assess(cmd, context="Open this link")).action == "allow"
+            assert not (await dry.execute(cmd, None)).injected
+            result = await live.execute(cmd, None)
+            assert result.injected and result.opened_kind == kind
+            assert opened[-1] == (address, "open")
+        assert (await gate.assess(parse_line("press shift+delete"))).action == "confirm"
+        for address in ("file:///C:/setup.exe", "setup.exe", "mailto:me@example.org?attach=file"):
+            invalid = Command("open", {"text": address}, f'open "{address}"', 1)
+            assert (await live.execute(invalid, None)).error
+        live.killswitch.trigger("Stop")
+        assert (await live.execute(cmd, None)).error == "stopped by kill switch"
+        assert len(opened) == 2
+
+    asyncio.run(run())
 
 
 # public #290 (Theskr142), #1260: on Windows the CLI showed Quartz codes

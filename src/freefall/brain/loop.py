@@ -65,6 +65,7 @@ from ..safety.gate import (
     MODIFIER_KEYS,
     SECURE_FIELD,
     TEXT_VERBS,
+    UNKNOWN_FOCUS,
     SafetyGate,
     Verdict,
     _unside,
@@ -342,6 +343,7 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    windows_cli: bool = False
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -1719,6 +1721,35 @@ class Brain:
         finally:
             self.gate.confirm = confirm
 
+    def _replan_unknown_return(self, cmd: Command, verdict: Verdict, timing: ActionTiming) -> bool:
+        """Use a visible control instead of asking permission to press an unidentified field."""
+        if (
+            not self.cfg.windows_cli
+            or self.cfg.dry_run
+            or cmd.verb != "press"
+            or cmd.args["keys"] != ["return"]
+            or self.gate.held
+            or verdict.action != "confirm"
+            or verdict.force
+            or verdict.reason != UNKNOWN_FOCUS
+            or self.gate.line_check(cmd) is not None
+        ):
+            return False
+        self._not_run(cmd)
+        if self._turn_actions and self._turn_actions[-1] == cmd.as_written:
+            self._turn_actions.pop()
+        self._refused_turn = True
+        self._note_element(cmd, f"skipped: {UNKNOWN_FOCUS}")
+        self.feedback.append(
+            "Return was skipped because its target could not be identified. The rest of the reply was skipped. "
+            "Use the next screenshot and click the visible control instead of pressing Return."
+        )
+        self.print(f"  SKIPPED {cmd.raw}: {UNKNOWN_FOCUS}; looking for a visible control")
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        self._finish_timing(timing)
+        return True
+
     async def _ask_terminal(self, confirm, c: Command, v: Verdict) -> bool:
         """One terminal confirmation (the gate's, or `_ask_to_adopt`'s). While
         it is open the keys the user types are the answer, not a takeover."""
@@ -2068,9 +2099,10 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            verdict = await self._finalize(
-                cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
-            )
+            assessed = self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
+            if self._replan_unknown_return(cmd, assessed, timing):
+                return
+            verdict = await self._finalize(cmd, assessed)
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
             # Name the kind the logs keep for this value (a password, a credential, a payment).
@@ -2386,6 +2418,12 @@ class Brain:
 
     def _finish_timing(self, timing: ActionTiming) -> None:
         self.timings.append(timing)
+        if (
+            self.cfg.windows_cli
+            and timing.index > 0
+            and (timing.extra.get("verdict") == "deny" or timing.extra.get("error") or timing.extra.get("skipped"))
+        ):
+            self.print(f"step {timing.turn}.{timing.index} not-run")
 
     def _task_cmd(self, cmd: Command) -> None:
         op = cmd.args["op"]
@@ -2605,6 +2643,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            windows_default_links=self.cfg.windows_cli,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -3886,6 +3925,7 @@ class Brain:
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
         early_waits = 0  # this step was planned again because the screen was not ready
+        empty_replans = 0
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -4074,6 +4114,19 @@ class Brain:
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
+            if (
+                self.cfg.windows_cli
+                and self._turn_commands == 0
+                and self._interrupted_reasons() == ["needs_replan"]
+                and empty_replans < 2
+            ):
+                # A screen change canceled planning before any command. Give
+                # this step another look without spending a turn on no work.
+                self.feedback = feedback_before + [f for f in self.feedback if f not in feedback_before]
+                empty_replans += 1
+                turn -= 1
+                continue
+            empty_replans = 0
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
                 # Nothing changed on screen, so there is nothing to verify.

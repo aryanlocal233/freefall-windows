@@ -41,11 +41,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
+from .._win32 import only_trusted_can_write
 from .. import __version__
 from .base import Delta, Frame, Message, ProviderError, StreamTiming, ToolSpec
 
@@ -180,13 +182,17 @@ def _candidate_dirs(home: Path) -> list[str]:
         str(home / ".volta/bin"),
         str(home / ".cargo/bin"),
     ]
+    if sys.platform == "win32":
+        # An npm install: the native program behind the codex.cmd wrapper.
+        native = "AppData/Roaming/npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-*/vendor/*/bin"
+        dirs += sorted(glob(str(home / native)))
     dirs += sorted(glob(str(home / ".nvm/versions/node/*/bin")), reverse=True)
     return dirs
 
 
 def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
-    if not hasattr(os, "getuid"):
+    """A platform needs an ownership check before we can trust a CLI."""
+    if sys.platform != "win32" and not hasattr(os, "getuid"):
         return (
             "Freefall could not find a trusted Codex CLI because file ownership checks "
             "are unavailable on this platform. Choose another provider."
@@ -198,6 +204,8 @@ def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
     if ownership_issue():
         return False
+    if sys.platform == "win32":
+        return only_trusted_can_write(str(path))
     try:
         st = path.stat()
     except OSError:
@@ -219,6 +227,9 @@ def trusted_executable(path: str | Path) -> str | None:
     except (OSError, RuntimeError):
         return None
     if not real.is_file() or not os.access(real, os.X_OK):
+        return None
+    # Windows: only a real program, never a .cmd or .ps1 wrapper that goes through a shell.
+    if sys.platform == "win32" and real.suffix.lower() != ".exe":
         return None
     if all(_safe_owner(x) for x in {p.parent, real, real.parent}):
         return str(p)
@@ -256,11 +267,12 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
     seen: set[str] = set()
+    name = "codex.exe" if sys.platform == "win32" else "codex"
     for folder in [*_candidate_dirs(home or Path.home()), *_path_dirs(env)]:
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
+        found = trusted_executable(os.path.join(folder, name))
         if found:
             return found
     return None
@@ -291,18 +303,40 @@ _ENV_KEEP = {
 }
 
 
+# Windows programs need these to find the system and the user's own folders.
+_ENV_KEEP_WINDOWS = {
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "TEMP",
+    "TMP",
+}
+
+
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
     """A trimmed environment for Codex. PATH holds only trusted folders: where
     `codex` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
-    out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    keep = _ENV_KEEP | (_ENV_KEEP_WINDOWS if sys.platform == "win32" else set())
+    out = {k: v for k, v in env.items() if k in keep or k.startswith("LC_")}
     folders = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
         *_candidate_dirs(home or Path.home()),
         *_SYSTEM_PATH,
     ]
+    if sys.platform == "win32" and env.get("SYSTEMROOT"):
+        folders.append(os.path.join(env["SYSTEMROOT"], "System32"))
     path: list[str] = []
     for f in folders:
         if f not in path and os.path.isdir(f) and _safe_owner(Path(f)):
@@ -319,6 +353,8 @@ def _run(argv: list[str], timeout: float = 15) -> subprocess.CompletedProcess | 
             argv,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
             env=child_env(argv[0]),

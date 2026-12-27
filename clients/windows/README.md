@@ -86,6 +86,70 @@ showing the largest part of the app's topmost visible window. It stays on
 that monitor for the session. If you move the app to another monitor, start
 a new session there.
 
+## Floating widget
+
+`freefall-widget` is a small always-on-top card in the style of OpenAI
+Skydive's floating widget: a text field, a microphone button and one task at a
+time. It drives the installed (or checkout) CLI as a hidden child process, so
+the brain, the safety gate and the run log are the same ones `freefall run`
+uses. Voice input is not part of the preview yet: the microphone button is off
+and its tooltip says so. There is no tray icon and no history; closing the
+card stops its task. The input takes up to 4,000 characters.
+
+- **Starting it.** After the MSI, open **Freefall Widget** in the Start menu
+  (or run `freefall-widget.exe`; the MSI puts it in `bin\` on PATH). The card
+  opens top-center, stays above other windows, has no taskbar button, and
+  moves when you drag its header. From a checkout, run
+  `clients\windows\widget\bin\Release\freefall-widget.exe` after
+  `build-widget.ps1`: it finds `.venv\Scripts\python.exe` in the checkout or
+  a parent folder. `FREEFALL_WIDGET_PYTHON` names a Python to use instead (it
+  must have Freefall installed); the self-tests use it to point the widget at
+  a fake CLI.
+- **Hotkey and closing.** `Ctrl+Alt+Space` shows or hides the card from any
+  app. If another app already owns that shortcut the widget falls back to
+  `Ctrl+Alt+Shift+Space` (the footer shows which one is active); if both are
+  taken the footer says "Hotkey in use". Click the card and press Alt+F4 to
+  close it; a running task is stopped first. The chevron in the header (or a
+  double-click on the header) only folds the card into the slim bar and back.
+- **Live by default, on its own.** Live is selected when the card opens. Type
+  a task and press Enter or the arrow: it starts at once, with no "start a
+  live run?" question, and the card folds into a slim bar with the status and
+  a stop button. Every command the CLI runs shows up in the card's step list.
+  When the CLI's safety gate stops on a risky step (sending a message,
+  deleting, paying, signing in, typing into a password field, a flagged
+  shortcut or command), the card pops open with the step, the gate's reason
+  and **Allow once** / **Deny**. Allow answers `y` to that one prompt; Deny
+  answers `n` and the CLI stops the step. A prompt left unanswered for the
+  CLI's own 60 seconds is denied. After the answer the card folds back into
+  the bar, and when the task ends it opens with the result: Done, Not verified
+  (the steps ran but the last screenshot did not show it), Stopped, or what
+  went wrong, plus **Show log** to select the run's log file in File Explorer.
+  If you unfold the slim bar yourself during a run, the card stays as you put
+  it for the rest of that run.
+- **Default apps and loading.** Web links open in the Windows default browser,
+  and mail drafts open in the default mail app. Freefall can wait longer than
+  a second for pages or apps to load. Live runs get up to 24 planning turns by
+  default. If Enter's target cannot be identified, Freefall looks for a
+  visible control before trying again.
+- **Stop.** The Stop button in the bar or card, or Esc twice anywhere (the
+  CLI's own stop), ends the task: a pending prompt is denied, the widget sends
+  Esc twice and kills the child if it has not exited after 4 seconds. Steps
+  that did not run are marked red, not ticked.
+- **Dry run.** Switch the Live / Dry run segment to Dry run and the same
+  button plans every step and clicks nothing. The result reads "Dry run
+  finished" or "Dry-run plan ready".
+- **What it runs.** `<python> -I -B -m freefall.cli run --quiet
+  "--text=<task>"`, plus `--live --yes-live` in Live. The widget never reads,
+  writes or shows API keys: it uses the CLI's keys (environment variables or
+  Credential Manager, set with `freefall keys set openai`).
+- **Building it.** `pwsh clients\windows\widget\build-widget.ps1` needs the
+  .NET SDK and the .NET Framework 4.8 targeting pack (both on the GitHub
+  `windows-latest` runner), builds `bin\Release\freefall-widget.exe`, runs
+  `freefall-widget.exe --selftest`, and with `-OutDir` copies the exe and its
+  `.config` there. `build-msi.ps1` uses that to stage them in `bin\`. The
+  widget targets the .NET Framework 4.8 built into Windows 10 and 11, so
+  nothing else ships for it; like the client it is unsigned for now.
+
 ## Tests
 
 ```
@@ -109,7 +173,8 @@ twice into a stop while ignoring the agent's own tagged Esc.
 The [CI workflow](../../.github/workflows/ci.yml) runs Clippy and the Rust
 client tests on a Windows runner, then the desktop end-to-end tests against
 the fixture app: capture, UI Automation and the hooks. The separate `msi` job
-builds the installer, then installs, checks and removes it.
+builds the installer (including the floating widget), then installs, checks
+and removes it.
 
 Try the release on your own setup and report differences, especially for
 particular apps, Windows versions and display configurations.
@@ -117,13 +182,20 @@ particular apps, Windows versions and display configurations.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
-the release client in `bin\` (added to PATH), the python.org Windows
-embeddable Python in `brain\python\` (version and SHA-256 pinned in the
-script), the brain and its dependencies next to it, `freefall-brain.cmd`
-to start it on loopback, and `freefall.cmd`, the Start menu entry. Only
-`bin\` goes on PATH, so `bin\freefall-brain.cmd` runs the brain launcher one
-folder up: `freefall-brain.cmd` (arguments pass through, e.g. `--port 8799`)
-and `freefall-windows` both work by name in a new terminal (public #1105).
+the release client and the floating widget (`freefall-widget.exe`, built by
+`clients\windows\widget\build-widget.ps1`) in `bin\` (added to PATH), the
+python.org Windows embeddable Python in `brain\python\` (version and SHA-256
+pinned in the script), the brain and its dependencies next to it,
+`freefall-brain.cmd` to start it on loopback, and `freefall.cmd`, the Start
+menu entry. Only `bin\` goes on PATH, so `bin\freefall-brain.cmd` runs the
+brain launcher one folder up: `freefall-brain.cmd` (arguments pass through,
+e.g. `--port 8799`) and `freefall-windows` both work by name in a new terminal
+(public #1105). `bin\freefall.cmd` runs the bundled brain's command line by
+name, so `freefall keys set openai`, `freefall keys list`, `freefall keys
+remove openai` and `freefall doctor` work from any new terminal after
+installing the MSI. The build needs a host Python 3.13 (the bundled Python's
+minor version) with network access to PyPI on the first run, plus the .NET SDK
+and the .NET Framework 4.8 targeting pack for the widget.
 
 - **Started by hand.** `freefall-windows` run from a terminal, without
   `--fake`, starts the bundled brain itself when nothing listens at `--brain`
@@ -162,55 +234,76 @@ and `freefall-windows` both work by name in a new terminal (public #1105).
   If the first launch's brain window was closed, `freefall-windows` starts
   its own brain with a fresh token.
 
-- **Keys and hosted services.** The brain the client or the Start menu entry
-  starts keeps the keys set in the shell (that is where the planner's key
-  lives on Windows), but runs with `serve --only-named-hosted`: the safety
+- **Keys and hosted services.** API keys can be set in the shell or saved for
+  the current Windows user in Credential Manager: `freefall keys set openai`
+  (or `anthropic`, `gemini`, `openrouter`, `deepseek`, `vercel`, ...; an env
+  var name such as `OPENAI_API_KEY` also works) prompts with hidden typing and
+  saves the key for this user on this machine, persisted across sign-out and
+  restart. `freefall keys list` shows which keys are set or saved (names and
+  status only, never values) and `freefall keys remove openai` deletes one. A
+  key saved this way is read by every brain for this user, including the one
+  the client or the Start menu entry starts. An environment variable with the
+  same name takes precedence over a saved key; saved keys are never written to
+  a config file or printed, and error text redacts them. The brain the client
+  or the Start menu starts runs with `serve --only-named-hosted`: the safety
   check and speech-to-text use a hosted model only when you named one
   (`decider` / `stt` in the brain's config file, `FREEFALL_DECIDER` /
   `FREEFALL_STT`, or `--decider` / `--stt` to `freefall-brain.cmd`).
   Otherwise the safety check is the offline `local` checker and push to talk
-  is off, even with `OPENAI_API_KEY` set, and the brain prints a `note:`
-  saying so (public #1250). Every run then prints which hosted services the
-  brain sends the screen, text or audio to, from its `session.created`, for
+  is off, even with `OPENAI_API_KEY` set or saved, and the brain prints a
+  `note:` saying so (public #1250). Every run then prints which hosted services
+  the brain sends the screen, text or audio to, from its `session.created`, for
   example `hosted services the brain sends screen, text or audio to:
   Anthropic (planner)`. A self-hosted server is named when its
   `FREEFALL_<VENDOR>_BASE_URL` in this shell is not loopback; an
   OpenAI-compatible server without one is named as "set in the brain's
-  config". `freefall-brain.cmd` run by hand does not add the flag.
+  config". `freefall-brain.cmd` run by hand does not add the flag. Saved keys
+  are read when a request needs one, so a running brain uses a newly saved key
+  on its next request; restarting the brain and Freefall refreshes the startup
+  notes too.
 
 - **What a user sees.** The installer shows the license, its progress and a
-  last page that says where Freefall was installed and that it is in the
-  Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
-  entry "Freefall" (all users) runs `freefall.cmd`. It first says that the
-  Windows preview plans each task and shows what it would do, and does not
-  click or type yet. It starts the brain in its own minimized window through
-  `freefall-brain.cmd`, unless a brain already answers. It waits up to a
-  minute for the connection check to pass (`freefall-windows --fake` with no
-  task: fake backends, so the check installs no input hooks and captures no
-  screen), then asks for tasks and runs each one with `freefall-windows` in
-  dry-run. `cmd.exe` runs both launchers, so no new program ships for them;
-  the build writes them with CRLF line ends. Apps and features lists Freefall
-  with links to the project and its issues, and removes it.
+  last page that says where Freefall was installed and to open Freefall Widget
+  from the Start menu (WiX's UI extension, pinned to the WiX version). The
+  Start menu has two entries for all users. "Freefall" runs `freefall.cmd`. It
+  first says that the Windows preview plans each task and shows what it would
+  do, and does not click or type yet (live runs are in Freefall Widget). It
+  starts the brain in its own minimized window through `freefall-brain.cmd`,
+  unless a brain already answers. It waits up to a minute for the connection
+  check to pass (`freefall-windows --fake` with no task: fake backends, so the
+  check installs no input hooks and captures no screen), then asks for tasks
+  and runs each one with `freefall-windows` in dry-run. "Freefall Widget" opens
+  `bin\freefall-widget.exe`; see [Floating widget](#floating-widget) above.
+  `cmd.exe` runs the launchers, so no new program ships for them; the widget
+  is the one new program a Start menu entry starts, and the build writes the
+  launchers with CRLF line ends. Apps and features lists Freefall with links
+  to the project and its issues, and removes it.
 - **Package check.** Before installing anything, the `msi` CI job and the
   release job run `scripts/ci/check_msi.py tables` on the built MSI. It reads
   the MSI's own database and fails unless it ships `freefall.cmd`, both
-  `freefall-brain.cmd` copies, the client, the brain's `python.exe` and
-  `LICENSE.txt`, the Start menu entry running `freefall.cmd`, the PATH entry,
-  the setup pages and the upgrade code. The v0.2.0 MSI had no launchers, no
-  Start menu entry and no setup pages (public #1440, #1462). The same script
-  runs locally with msitools: `python3 scripts/ci/check_msi.py tables <msi>`.
+  `freefall-brain.cmd` copies, `bin\freefall.cmd`, the client, the widget
+  (`bin\freefall-widget.exe`), the brain's `python.exe` and `LICENSE.txt`, the
+  Start menu entries "Freefall" (running `freefall.cmd`) and "Freefall Widget"
+  (running `bin\freefall-widget.exe`), the PATH entry, the setup pages and the
+  upgrade code. The v0.2.0 MSI had no launchers, no Start menu entry and no
+  setup pages (public #1440, #1462). The same script runs locally with
+  msitools: `python3 scripts/ci/check_msi.py tables <msi>`.
 - **No Visual C++ runtime needed.** The client links the C runtime in
   (`+crt-static`): a clean Windows has no Visual C++ runtime, and the
   v0.2.0 client needed `VCRUNTIME140.dll`. The CI runners have that runtime,
-  so the build checks the client's imports (`check_msi.py imports`) instead.
+  so the build checks the imports of both the client and the widget
+  (`check_msi.py imports`) instead; the widget is managed code on the .NET
+  Framework 4.8 that Windows 10 and 11 have built in.
 - **Install check.** The `msi` CI job and the release job run
   `packaging/check-msi.ps1` on the runner after the build. It installs the
   MSI silently and checks the Apps and features entry (name, version,
-  publisher, uninstall command), the Start menu entry and its target, the
-  installed files, that the installed brain imports, and, with the PATH a
-  new terminal gets, that `freefall-brain.cmd` and `freefall-windows` are
-  found by name and the brain starts by name. Then it uninstalls
-  and checks that the entry, the Start menu entry and the folder are gone.
+  publisher, uninstall command), both Start menu entries and their targets,
+  the installed files, that the installed brain imports, that the installed
+  widget passes `--selftest`, and, with the PATH a new terminal gets, that
+  `freefall.cmd`, `freefall-brain.cmd`, `freefall-windows` and
+  `freefall-widget` are found by name, the brain answers `--help` and
+  `freefall.cmd keys list` runs the bundled CLI. Then it uninstalls and
+  checks that the entry, both Start menu entries and the folder are gone.
 
 - **Signed Python.** Windows Smart App Control, which runs only signed or
   reputable code, blocked the unsigned `_asyncio.pyd` and `_overlapped.pyd` of
@@ -246,10 +339,10 @@ and `freefall-windows` both work by name in a new terminal (public #1105).
   headers and the other extension modules are left out. The build, and the
   install check on the installed copy, import these modules and fail if they
   do not load.
-- **Still unsigned:** the client and the compiled parts of some dependency
-  wheels (cffi, cryptography, msgpack, pillow, pydantic-core, pywin32,
-  rpds-py, websockets). The build prints them; Smart App Control judges those
-  by reputation.
+- **Still unsigned:** the client, the widget and the compiled parts of some
+  dependency wheels (cffi, cryptography, msgpack, pillow, pydantic-core,
+  pywin32, rpds-py, websockets). The build prints them; Smart App Control
+  judges those by reputation.
 - **Isolated brain:** `freefall-brain.cmd` runs `python.exe -I -B`, so user
   site-packages, `PYTHONPATH` and `PYTHONUSERBASE` cannot load code into it.
 - **No build-machine paths:** the client is built with `--remap-path-prefix`

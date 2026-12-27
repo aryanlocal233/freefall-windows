@@ -9,9 +9,12 @@ runs/
 .scratch/
 .tools/
 clients/windows/packaging/out/
+clients/windows/widget/bin/
+clients/windows/widget/obj/
 .DS_Store
 *.egg-info/
 build/
 dist/
 .pytest_cache/
+.ruff_cache/
 *.sqlite

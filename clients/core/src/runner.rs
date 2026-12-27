@@ -300,7 +300,7 @@ pub fn run_with_output(
                     "the model API key"
                 };
             output(format!(
-                "Missing model key. Set {name} in your user environment variables, then restart the brain and Freefall."
+                "Missing model key. Run freefall keys set {name} in a terminal (hidden typing), or set {name} in your user environment variables, then restart the brain and Freefall."
             ));
         }
         return Ok(());
@@ -744,7 +744,7 @@ mod tests {
             (
                 "freefall-windows/0.2",
                 "missing_key",
-                "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start Freefall again.",
+                "No key for OpenRouter. Run freefall keys set OPENROUTER_API_KEY in a terminal (it asks for the key without showing it), then start Freefall again.",
             ),
             (
                 "freefall-linux/0.2",

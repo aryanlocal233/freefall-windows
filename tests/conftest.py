@@ -19,6 +19,43 @@ from hang_guard import pytest_configure, pytest_enter_pdb, pytest_runtest_protoc
 # every thread's traceback (tests/hang_guard.py).
 __all__ = ["pytest_configure", "pytest_enter_pdb", "pytest_runtest_protocol", "pytest_unconfigure"]
 
+
+@pytest.fixture(scope="session", autouse=True)
+def _throwaway_key_store():
+    """Never read or write the developer's real saved API keys.
+
+    On Windows saved keys live in Credential Manager under the service named by
+    FREEFALL_KEYCHAIN_SERVICE. Tests get a throwaway service name of their own,
+    and anything a test saves under it is removed when the session ends.
+    """
+    import os
+    import secrets
+
+    service_env = "FREEFALL_KEYCHAIN_SERVICE"
+    old = os.environ.get(service_env)
+    test_service = f"freefall-test-{os.getpid()}-{secrets.token_hex(4)}"
+    os.environ[service_env] = test_service
+    try:
+        yield
+    finally:
+        # Only clean up our own service, even if a test changed the environment.
+        os.environ[service_env] = test_service
+        try:
+            from freefall import key_store
+
+            if key_store.available():
+                for name in key_store.accounts():
+                    try:
+                        key_store.delete(name)
+                    except key_store.KeyStoreError:
+                        pass
+        finally:
+            if old is None:
+                os.environ.pop(service_env, None)
+            else:
+                os.environ[service_env] = old
+
+
 # Windows: asyncio's loopback TCP pairs close with a reset, so thousands of
 # event loops cannot use up the loopback ports (tests/loopback_pairs.py).
 if sys.platform == "win32":

@@ -1,15 +1,17 @@
 <!--
-  Freefall for Windows: the client binary and the bundled brain (python.org's
-  signed embeddable CPython with the brain and its pinned dependencies). WiX
-  Toolset 5 and its UI extension, built by build-msi.ps1, which stages the
-  files and passes the three variables below.
-  Per-machine install into Program Files; bin\ goes on PATH. A Start menu
-  entry "Freefall" runs freefall.cmd, which starts the brain and asks for
-  tasks. The installer shows the license, progress, and a last page that says
-  where Freefall went and how to start it. Apps and features lists it.
+  Freefall for Windows: the client binary, the floating widget and the bundled
+  brain (python.org's signed embeddable CPython with the brain and its pinned
+  dependencies). WiX Toolset 5 and its UI extension, built by build-msi.ps1,
+  which stages the files and passes the three variables below.
+  Per-machine install into Program Files; bin\ goes on PATH. Start menu
+  entries: "Freefall" runs freefall.cmd, which starts the brain and asks for
+  tasks in a terminal, and "Freefall Widget" opens the floating card
+  (bin\freefall-widget.exe, WPF on the .NET Framework 4.8 built into Windows).
+  The installer shows the license, progress, and a last page that says where
+  Freefall went and how to start it. Apps and features lists it.
 
   Built on the public msi job, which also installs it, checks the Start menu
-  entry and the Apps and features entry, and removes it (check-msi.ps1).
+  entries and the Apps and features entry, and removes it (check-msi.ps1).
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
@@ -33,7 +35,8 @@
       <Directory Id="INSTALLFOLDER" Name="Freefall" />
     </StandardDirectory>
 
-    <!-- Everything build-msi.ps1 staged: bin\, brain\, freefall.cmd, freefall-brain.cmd, LICENSE.txt. -->
+    <!-- Everything build-msi.ps1 staged: bin\, brain\, freefall.cmd,
+    freefall-brain.cmd, LICENSE.txt. -->
     <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
       <Files Include="$(var.StageDir)\**" />
     </ComponentGroup>
@@ -42,10 +45,13 @@
       <Environment Id="FreefallPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
     </Component>
 
-    <!-- The Start menu entry, for all users (ProgramMenuFolder is the common
-         Start menu in a per-machine install). cmd.exe runs the launcher, so
-         no new program ships for it. A shortcut's component needs a registry
-         key path under HKCU (ICE43), as in WiX's own Start menu example. -->
+    <!-- Start menu entries, for all users (ProgramMenuFolder is the common
+         Start menu in a per-machine install). "Freefall" runs freefall.cmd in
+         cmd.exe, so no launcher program ships for it. "Freefall Widget" opens
+         the floating widget built from clients\windows\widget. A shortcut's
+         component needs a registry key path under HKCU (ICE43), as in WiX's
+         own Start menu example; each component gets its own value name so
+         uninstalling removes both. -->
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuEntry" Guid="3F6C1B7A-9D2E-4E51-A8C4-6B0F2D9E7C13">
         <Shortcut Id="FreefallStart"
@@ -55,12 +61,21 @@
                   WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
       </Component>
+      <Component Id="StartMenuWidgetEntry" Guid="A7E4C2D1-6B3F-4E8A-9C5D-2F1B8E7A6C34">
+        <Shortcut Id="FreefallWidgetStart"
+                  Name="Freefall Widget"
+                  Description="Open the Freefall floating widget"
+                  Target="[INSTALLFOLDER]bin\freefall-widget.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuWidgetEntry" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
     </StandardDirectory>
 
     <Feature Id="Main" Title="Freefall" Level="1">
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
       <ComponentRef Id="StartMenuEntry" />
+      <ComponentRef Id="StartMenuWidgetEntry" />
     </Feature>
 
     <!-- License, progress and a last page. The last page names the folder,
@@ -68,7 +83,7 @@
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
-                 Value="Freefall is installed in [INSTALLFOLDER]. Start it from the Start menu: Freefall."
+                 Value="Freefall is installed in [INSTALLFOLDER]. Open Freefall Widget from the Start menu."
                  After="CostFinalize"
                  Sequence="ui" />
   </Package>

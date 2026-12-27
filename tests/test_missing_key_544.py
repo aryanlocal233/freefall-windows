@@ -69,7 +69,7 @@ def test_spoken_request_without_key_says_no_key_not_speech_failure(monkeypatch):
     [
         (
             "windows",
-            "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start Freefall again.",
+            "No key for OpenRouter. Run freefall keys set OPENROUTER_API_KEY in a terminal (it asks for the key without showing it), then start Freefall again.",
         ),
         (
             "linux",

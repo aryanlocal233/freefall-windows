@@ -131,6 +131,12 @@ SYSTEM_PROMPT = _platform_prompt()
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+_WINDOWS_DEFAULT_LINKS = """open "https://example.com" or open "mailto:user@example.com" (draft only; encode spaces as %20)
+"""
+_WINDOWS_DEFAULT_HINT = """- Use Windows' default apps unless the user names one. To open a site or a known web search URL in the default browser, use open with its full HTTP(S) URL instead of starting a browser or typing the address. Use a mailto link to open a draft in the default mail app.
+- For files, open them in File Explorer to use their Windows file association. Start an app by name when the user requests that app.
+- After opening a page or app, stop the turn and check the next screenshot. Do not reopen it just because it is loading. If needed, use one wait and then look again. For tasks with several goals, finish each one before saying done.
+- When using a form, use its visible Search button instead of pressing Return into a field whose focus is unknown. Leave approval for risky actions such as deleting, sending, or paying to the safety gate."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
@@ -262,6 +268,7 @@ def system_prompt(
     app_client: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
+    windows_default_links: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -280,6 +287,7 @@ def system_prompt(
     the v1 Guide prompt and no drawing section.
     draw_visible: the drawings are in the screenshots (capability
     `draw.visible`): the prompt says which marks are the model's own.
+    windows_default_links: Windows can hand a web link or draft to the default app.
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
@@ -287,6 +295,9 @@ def system_prompt(
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    if windows_default_links and not guide and platform == "windows":
+        prompt = prompt.replace("wait MS ", _WINDOWS_DEFAULT_LINKS + "wait MS ", 1)
+        prompt = prompt.replace(_WINDOWS_SHORTCUTS, _WINDOWS_DEFAULT_HINT + "\n" + _WINDOWS_SHORTCUTS, 1)
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":

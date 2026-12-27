@@ -7,10 +7,12 @@ tell agent input from real user input, like kCGEventSourceUserData on macOS.
 from __future__ import annotations
 
 import ctypes
+import os
 import time
 from ctypes import wintypes
 
 from .._win32 import OUR_TAG, ensure_dpi_aware
+from ..open_links import SCHEME, link_error
 from .events import OSEvent
 
 INPUT_MOUSE = 0
@@ -194,6 +196,17 @@ class WindowsBackend:
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
         self._user32.SendInput.restype = wintypes.UINT
+
+    @staticmethod
+    def open_default_link(address: str) -> str:
+        """Hand a validated web link or mail draft to Windows' default handler."""
+        address = address.strip()
+        if not SCHEME.match(address):
+            raise ValueError("open on Windows needs an HTTP or HTTPS link or a mailto draft")
+        if error := link_error(address):
+            raise ValueError(error)
+        os.startfile(address, "open")
+        return "draft" if address.partition(":")[0].lower() == "mailto" else "url"
 
     def _dispatch(self, inputs: list[INPUT]) -> None:
         if not inputs:

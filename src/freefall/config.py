@@ -5,9 +5,11 @@ Lookup order (later wins): defaults, ~/.config/freefall/config.toml,
 working-directory file may not set keys, endpoints or safety settings
 (CWD_CONFIG_UNTRUSTED).
 
-API keys are never stored in config. Config only names the environment
-variable that holds each key, so a tool that injects keys into the environment
-works without the key touching disk.
+API keys are never stored in config. Config names the environment variable
+that holds each key, so a tool that injects keys into the environment works
+without the key touching disk. On Windows a key may also be saved for this
+user in Credential Manager (`freefall keys set`); an environment variable
+always takes precedence over a saved key.
 """
 
 from __future__ import annotations
@@ -178,9 +180,11 @@ def check_base_url(vendor: str, url: str) -> None:
 
 # Turn limits when the user has not set max_turns. Drive tasks often need
 # more than six turns: 4 of 14 real Drive runs stopped at 6 before finishing.
+# Live Windows tasks can span several apps and pages, so they get more turns.
 # The repeat detector and Esc twice still stop a run that goes nowhere.
 DEFAULT_MAX_TURNS = 6
 DRIVE_MAX_TURNS = 10
+WINDOWS_LIVE_MAX_TURNS = 24
 
 
 @dataclass
@@ -200,9 +204,10 @@ class Config:
     exclude_bundle_ids: list[str] = field(default_factory=list)
 
     # brain
-    # 0: the mode's default, DRIVE_MAX_TURNS in Drive (and a live terminal
-    # run), DEFAULT_MAX_TURNS otherwise. Any other value, from the config
-    # file, FREEFALL_MAX_TURNS or --max-turns, is used in every mode.
+    # 0: the mode's default, WINDOWS_LIVE_MAX_TURNS for live Windows runs,
+    # DRIVE_MAX_TURNS in Drive (and another live terminal run), DEFAULT_MAX_TURNS
+    # otherwise. Any other value, from the config file, FREEFALL_MAX_TURNS or
+    # --max-turns, is used in every mode.
     max_turns: int = 0
     max_seconds: float = 120.0
     max_tokens: int = 600
@@ -307,19 +312,58 @@ class Config:
     # How the app's planner choice and the user's config met (`_app_provider`).
     provider_note: str = field(default="", repr=False, compare=False)
 
-    # ---- secrets (never stored, read from env at call time) ----
+    # ---- secrets (never stored in config, read from env or saved store at call time) ----
     def api_key(self, vendor: str) -> str | None:
+        from . import key_store
+
         for name in self.key_envs.get(vendor, []):
             value = os.environ.get(name)
             if value:
                 return value
+        if key_store.available():
+            for name in self.key_envs.get(vendor, []):
+                try:
+                    value = key_store.load(name)
+                except (key_store.KeyStoreError, OSError):
+                    continue
+                if value:
+                    return value
         return None
 
     def api_key_source(self, vendor: str) -> str | None:
-        """Name of the env var that supplies the key (never the value)."""
+        """Env var name whose key supplies this vendor (never the value).
+
+        On Windows the key may come from the environment or from Credential
+        Manager under that name; `api_key_origin` says which."""
         for name in self.key_envs.get(vendor, []):
             if os.environ.get(name):
                 return name
+        if self.api_key(vendor) is not None:
+            from . import key_store
+
+            for name in self.key_envs.get(vendor, []):
+                try:
+                    if key_store.load(name):
+                        return key_store.canonical_env(name)
+                except (key_store.KeyStoreError, OSError):
+                    continue
+        return None
+
+    def api_key_origin(self, vendor: str) -> str | None:
+        """Where api_key(vendor) finds its key: "environment",
+        "credential-manager" (saved on Windows), or None."""
+        from . import key_store
+
+        for name in self.key_envs.get(vendor, []):
+            if os.environ.get(name):
+                return "environment"
+        if key_store.available():
+            for name in self.key_envs.get(vendor, []):
+                try:
+                    if key_store.load(name):
+                        return "credential-manager"
+                except (key_store.KeyStoreError, OSError):
+                    continue
         return None
 
     def base_url(self, vendor: str) -> str:
@@ -353,10 +397,12 @@ class Config:
 
     def turns_for(self, mode: str) -> int:
         """The turn limit for a run in `mode` (dry-run, background, drive,
-        guide). The user's own max_turns wins; otherwise Drive gets more
-        turns than the other modes."""
+        guide, windows-live). The user's own max_turns wins; otherwise live
+        Windows runs get 24, Drive gets 10, and the other modes get 6."""
         if self.max_turns > 0:
             return self.max_turns
+        if mode == "windows-live":
+            return WINDOWS_LIVE_MAX_TURNS
         return DRIVE_MAX_TURNS if mode == "drive" else DEFAULT_MAX_TURNS
 
     def public_dict(self) -> dict[str, Any]:

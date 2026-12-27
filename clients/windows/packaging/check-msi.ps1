@@ -7,13 +7,15 @@
   installs the MSI silently and checks:
   - Apps and features lists Freefall (an uninstall entry named Freefall, with
     its version and the uninstall command);
-  - the Start menu entry "Freefall" points at freefall.cmd in the install folder;
-  - the installed files are there, and the installed brain imports, with the
-    parts of pywin32 that mcp uses;
-  - bin\ is on the machine PATH, and freefall-brain.cmd and freefall-windows.exe
-    found by name there are the installed ones;
-  - removing it takes away the entry, the Start menu entry, the folder and the
-    PATH entry.
+  - the Start menu entries "Freefall" (freefall.cmd in the install folder) and
+    "Freefall Widget" (bin\freefall-widget.exe) point where they should;
+  - the installed files are there, the installed brain imports, with the
+    parts of pywin32 that mcp uses, and the installed widget passes its
+    --selftest (it loads on the built-in .NET Framework 4.8);
+  - bin\ is on the machine PATH, and freefall-brain.cmd, freefall-windows.exe
+    and freefall-widget.exe found by name there are the installed ones;
+  - removing it takes away the entry, the Start menu entries, the folder and
+    the PATH entry.
   Both msiexec logs are written next to the MSI.
 
 .EXAMPLE
@@ -36,6 +38,7 @@ if (-not $Version) {
 $Logs = Split-Path -Parent $Msi
 $InstallDir = Join-Path $env:ProgramFiles "Freefall"
 $Shortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Freefall.lnk"
+$WidgetShortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Freefall Widget.lnk"
 $UninstallKeys = @(
   "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
   "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
@@ -65,7 +68,7 @@ if ($Entry.Publisher -ne "Freefall") { throw "Apps and features: publisher '$($E
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "bin\freefall-widget.exe", "bin\freefall-widget.exe.config", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 
@@ -86,7 +89,7 @@ Push-Location -LiteralPath $env:TEMP
 $OldPath = $env:Path
 $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 try {
-  foreach ($Name in @("freefall-brain.cmd", "freefall-windows.exe")) {
+  foreach ($Name in @("freefall.cmd", "freefall-brain.cmd", "freefall-windows.exe", "freefall-widget.exe")) {
     $Found = @(& where.exe $Name 2>$null)
     if ($LASTEXITCODE -ne 0 -or -not $Found) { throw "$Name is not on PATH after install" }
     $Want = Join-Path $BinDir $Name
@@ -97,6 +100,17 @@ try {
   $Help = & cmd.exe /d /c "freefall-brain.cmd --help" | Out-String
   if ($LASTEXITCODE -ne 0 -or $Help -notmatch "usage") { throw "freefall-brain.cmd --help by name failed: $Help" }
   Write-Host "freefall-brain.cmd by name: starts the brain"
+  # By name, through bin\freefall.cmd, the bundled brain's command line: keys
+  # list prints names only and fails if the CLI or the bundled Python cannot run.
+  $Keys = & cmd.exe /d /c "freefall.cmd keys list" | Out-String
+  if ($LASTEXITCODE -ne 0 -or $Keys -notmatch "Keys \(names only") { throw "freefall.cmd keys list by name failed: $Keys" }
+  Write-Host "freefall.cmd by name: keys list"
+  # The installed widget loads on the built-in .NET Framework 4.8 and runs
+  # its parser/plumbing self-test without opening a window.
+  $WidgetExe = Join-Path $BinDir "freefall-widget.exe"
+  $WidgetTest = (& $WidgetExe --selftest | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $WidgetTest -notmatch "selftest ok") { throw "freefall-widget.exe --selftest failed (exit $LASTEXITCODE): $WidgetTest" }
+  Write-Host "freefall-widget.exe --selftest: $WidgetTest"
 } finally {
   $env:Path = $OldPath
   Pop-Location
@@ -111,6 +125,12 @@ $Want = Join-Path $InstallDir "freefall.cmd"
 if ($Link.TargetPath -ne $Want) { throw "the Start menu entry points at '$($Link.TargetPath)', expected '$Want'" }
 Write-Host "Start menu: Freefall -> $($Link.TargetPath)"
 
+if (-not (Test-Path -LiteralPath $WidgetShortcut)) { throw "no Start menu entry at $WidgetShortcut" }
+$WidgetLink = (New-Object -ComObject WScript.Shell).CreateShortcut($WidgetShortcut)
+$WantWidget = Join-Path $InstallDir "bin\freefall-widget.exe"
+if ($WidgetLink.TargetPath -ne $WantWidget) { throw "the Freefall Widget Start menu entry points at '$($WidgetLink.TargetPath)', expected '$WantWidget'" }
+Write-Host "Start menu: Freefall Widget -> $($WidgetLink.TargetPath)"
+
 $Python = Join-Path $InstallDir "brain\python\python.exe"
 & $Python -I -B -c "import freefall.cli, pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('installed brain imports')"
 if ($LASTEXITCODE -ne 0) { throw "the installed brain does not import" }
@@ -119,6 +139,7 @@ Write-Host "uninstall"
 Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")
 if (Get-AppsEntry) { throw "Apps and features still lists Freefall after uninstall" }
 if (Test-Path -LiteralPath $Shortcut) { throw "the Start menu entry is still there after uninstall" }
+if (Test-Path -LiteralPath $WidgetShortcut) { throw "the Freefall Widget Start menu entry is still there after uninstall" }
 if (Test-Path -LiteralPath $InstallDir) { throw "$InstallDir is still there after uninstall" }
 if ((Get-MachinePathEntries) -contains $BinDir) { throw "machine PATH still has $BinDir after uninstall" }
 Write-Host "install check: PASS"

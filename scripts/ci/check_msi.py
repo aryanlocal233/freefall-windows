@@ -1,7 +1,7 @@
 """Check the built Windows MSI and its client before anyone installs them. Stdlib only.
 
     python3 scripts/ci/check_msi.py tables <Freefall-x.y.z-x64.msi>
-    python3 scripts/ci/check_msi.py imports <freefall-windows.exe>
+    python3 scripts/ci/check_msi.py imports <freefall-windows.exe | freefall-widget.exe>
 
 The v0.2.0 MSI installed no launcher (no freefall.cmd, no bin\\freefall-brain.cmd),
 no Start menu entry, and showed no setup pages: a progress bar that closed
@@ -11,18 +11,20 @@ clean Windows does not have.
 
 `tables` reads the MSI's own database, so it sees what the package ships, not
 what the sources say. It fails unless the package has:
-  - the launchers, the client, the brain's python.exe and LICENSE.txt, at
-    their paths under the install folder;
-  - the Start menu entry "Freefall" running freefall.cmd;
+  - the launchers, the client, the floating widget, the brain's python.exe
+    and LICENSE.txt, at their paths under the install folder;
+  - the Start menu entry "Freefall" running freefall.cmd and "Freefall Widget"
+    running bin\\freefall-widget.exe;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
   - the upgrade code of every earlier release, so it upgrades in place.
 On Windows it reads the MSI through msi.dll; elsewhere through msiinfo
 (msitools).
 
-`imports` reads the client's PE import tables and fails when it needs a
-Visual C++ runtime DLL (vcruntime, msvcp, ...), which only ships with
-Windows as a separately installed redistributable.
+`imports` reads a shipped executable's PE import tables and fails when it
+needs a Visual C++ runtime DLL (vcruntime, msvcp, ...), which only ships with
+Windows as a separately installed redistributable. The client links it in;
+the widget is managed code on the .NET Framework 4.8.
 """
 
 from __future__ import annotations
@@ -39,8 +41,10 @@ UPGRADE_CODE = "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"
 REQUIRED_FILES = (
     "freefall.cmd",
     "freefall-brain.cmd",
+    "bin\\freefall.cmd",
     "bin\\freefall-brain.cmd",
     "bin\\freefall-windows.exe",
+    "bin\\freefall-widget.exe",
     "brain\\python\\python.exe",
     "LICENSE.txt",
 )
@@ -189,6 +193,15 @@ def install_paths(tables: dict[str, Table]) -> dict[str, str]:
     return found
 
 
+def _start_menu_entry(tables: dict[str, Table], name: str, targets: set[str]) -> bool:
+    return any(
+        s.get("Directory_") == "ProgramMenuFolder"
+        and _long(s.get("Name", "")) == name
+        and s.get("Target", "").lower() in targets
+        for s in tables.get("Shortcut", [])
+    )
+
+
 def problems(tables: dict[str, Table]) -> list[str]:
     out = []
     paths = install_paths(tables)
@@ -202,15 +215,12 @@ def problems(tables: dict[str, Table]) -> list[str]:
     else:
         launcher = shipped.get("freefall.cmd")
         targets = {"[installfolder]freefall.cmd"} | ({f"[#{launcher}]".lower()} if launcher else set())
-        entry = [
-            s
-            for s in tables["Shortcut"]
-            if s.get("Directory_") == "ProgramMenuFolder"
-            and _long(s.get("Name", "")) == "Freefall"
-            and s.get("Target", "").lower() in targets
-        ]
-        if not entry:
+        if not _start_menu_entry(tables, "Freefall", targets):
             out.append("Shortcut table: no Start menu entry Freefall running freefall.cmd")
+        widget = shipped.get("bin\\freefall-widget.exe")
+        widget_targets = {"[installfolder]bin\\freefall-widget.exe"} | ({f"[#{widget}]".lower()} if widget else set())
+        if not _start_menu_entry(tables, "Freefall Widget", widget_targets):
+            out.append("Shortcut table: no Start menu entry Freefall Widget running bin\\freefall-widget.exe")
 
     if not any(
         re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE) and "[INSTALLFOLDER]bin" in e.get("Value", "")
@@ -297,7 +307,7 @@ def main(argv: list[str]) -> int:
         what = f"{target.name}: the package"
     else:
         found = [f"needs {n}, which a clean Windows does not have" for n in runtime_imports(target.read_bytes())]
-        what = f"{target.name}: the client"
+        what = target.name
     for p in found:
         print(f"{what}: {p}", file=sys.stderr)
     if not found:

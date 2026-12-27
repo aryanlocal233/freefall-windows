@@ -259,9 +259,13 @@ class MissingKey(ValueError):
             # inherited keys from it: a variable would never reach it.
             super().__init__(f"No key for {name}. Paste it in Settings > Models.")
         elif platform == "windows":
-            # The Windows client has no settings screen. The brain keeps the
-            # user's environment, and setx keeps the key for every later start.
-            super().__init__(f"No key for {name}. Run setx {env} <your key> in a terminal, then start Freefall again.")
+            # The Windows client has no settings screen. The brain reads the
+            # environment or a key saved for this user in Credential Manager
+            # (`freefall keys set NAME`, asked with hidden typing).
+            super().__init__(
+                f"No key for {name}. Run freefall keys set {env} in a terminal (it asks for the key "
+                "without showing it), then start Freefall again."
+            )
         elif platform == "linux":
             super().__init__(f"No key for {name}. Run export {env}=<your key>, then start Freefall from that terminal.")
         else:

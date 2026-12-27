@@ -3,7 +3,10 @@
   Build the Freefall MSI for Windows x64: the client and the bundled brain.
 
 .DESCRIPTION
-  1. cargo build --locked --release of freefall-windows.
+  1. cargo build --locked --release of freefall-windows, and the floating
+     widget (clients\windows\widget\build-widget.ps1: a WPF card on the .NET
+     Framework 4.8 built into Windows 10 and 11, so no runtime ships; it
+     drives the bundled CLI and asks here before risky steps).
   2. The python.org Windows embeddable Python (pinned version and SHA-256
      below). Its python.exe, DLLs and .pyd files are signed by the Python
      Software Foundation, so Windows Smart App Control (signed or reputable
@@ -19,8 +22,8 @@
 
   It builds a file. It does not sign, upload or publish anything. It prints
   the shipped executables, DLLs and .pyd files that are not signed (the
-  client and some dependency wheels); Smart App Control judges those by
-  reputation.
+  client, the widget and some dependency wheels); Smart App Control judges
+  those by reputation.
 
 .EXAMPLE
   pwsh clients/windows/packaging/build-msi.ps1 -HostPython python
@@ -48,7 +51,7 @@ $Stage = Join-Path $Out "stage"
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
 
-Write-Host "1/4 client (release)"
+Write-Host "1/4 client and widget (release)"
 # No build-machine paths in the binary: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
 # The C runtime is linked in (crt-static): a clean Windows has no Visual C++
@@ -57,16 +60,34 @@ Write-Host "1/4 client (release)"
 # below catches that.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $PreviousRustFlags = $env:RUSTFLAGS
+$PreviousEncodedRustFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
-  $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
+  # CARGO_ENCODED_RUSTFLAGS is separated by 0x1f, so a checkout or cargo home
+  # with spaces ("Dev Projects") stays one argument to rustc.
+  $env:RUSTFLAGS = $null
+  $env:CARGO_ENCODED_RUSTFLAGS = @(
+    "-C", "target-feature=+crt-static",
+    "--remap-path-prefix=$Root=freefall",
+    "--remap-path-prefix=$CargoHome=cargo"
+  ) -join [char]0x1f
   cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
+  $env:CARGO_ENCODED_RUSTFLAGS = $PreviousEncodedRustFlags
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-windows.exe")
 if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
+# The floating widget: built from this checkout (dotnet, .NET Framework 4.8)
+# and self-tested, then staged next to the client so bin\ on PATH finds it
+# and a Start menu shortcut can point at it.
+& (Join-Path $Root "clients\windows\widget\build-widget.ps1") -Version $Version -OutDir (Join-Path $Stage "bin")
+if ($LASTEXITCODE -ne 0) { throw "the widget build failed" }
+# Managed code on the built-in .NET Framework, but check the imports all the
+# same: a retarget or a native dependency must not bring in a VC++ runtime.
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-widget.exe")
+if ($LASTEXITCODE -ne 0) { throw "the widget needs a Visual C++ runtime DLL (see above)" }
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
@@ -107,6 +128,7 @@ $PsfThumbprints = @(
 $MsSigners = @{
   "2650247AC56048BC7928663C02733D25898A1D6E" = "Microsoft Windows Software Compatibility Publisher"  # embedded
   "AD714D3C4B2B794A95441375C954130E9109EF4C" = "Microsoft Windows"  # Windows system catalog
+  "667BBA1E1F478221AA65DE4F75187A751B03A453" = "Microsoft Windows"  # Windows system catalog (2026 PCA)
 }
 $MsFiles = @("vcruntime140.dll", "vcruntime140_1.dll")
 $PeFilter = { $_.Extension -in @(".exe", ".dll", ".pyd") }
@@ -235,11 +257,13 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
 # The launchers: freefall.cmd (the Start menu entry) starts the brain through
 # freefall-brain.cmd and asks for tasks; bin\freefall-brain.cmd runs that one
-# from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
-# new program ships. Written with CRLF line ends: cmd can miss a `goto` label
-# in a file with LF only, whatever the checkout's line ends are.
+# from PATH, which holds only bin\ (public #1105), and bin\freefall.cmd runs
+# the brain's command line from PATH (keys set/list/remove, doctor). cmd.exe
+# runs them, so no new program ships. Written with CRLF line ends: cmd can
+# miss a `goto` label in a file with LF only, whatever the checkout's line
+# ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
+foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
   if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
@@ -275,9 +299,9 @@ if ($Hits) {
   throw "build-machine paths left in the package (see above)"
 }
 
-# What still ships unsigned: the client (until it has a code-signing
-# certificate) and the compiled parts of some dependency wheels. Smart App
-# Control judges these by reputation, not signature.
+# What still ships unsigned: the client and the widget (until they have a
+# code-signing certificate) and the compiled parts of some dependency wheels.
+# Smart App Control judges these by reputation, not signature.
 $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $PeFilter |
   Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne "Valid" })
 Write-Host "not signed ($($Unsigned.Count)):"

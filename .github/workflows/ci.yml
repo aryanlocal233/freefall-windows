@@ -281,9 +281,11 @@ jobs:
 
   # Build only, never published. The bundled Python (python.org embeddable,
   # signed by the PSF) is pinned with its SHA-256 in build-msi.ps1; the host
-  # Python that runs pip must be the same minor version (3.13). The built MSI
-  # is then installed on the runner, checked (Apps and features, the Start
-  # menu entry, the installed brain) and removed (check-msi.ps1).
+  # Python that runs pip must be the same minor version (3.13). The floating
+  # widget is built with the runner's .NET SDK (WPF on .NET Framework 4.8).
+  # The built MSI is then installed on the runner, checked (Apps and features,
+  # the Start menu entries, the installed brain and widget) and removed
+  # (check-msi.ps1).
   msi:
     name: msi
     runs-on: windows-latest
@@ -308,7 +310,7 @@ jobs:
         run: |
           $msi = @(Get-ChildItem clients/windows/packaging/out -Filter "Freefall-*-x64.msi")
           if ($msi.Count -ne 1) { throw "expected one built MSI, found $($msi.Count)" }
-          # What the package ships: launchers, Start menu entry, PATH, setup pages.
+          # What the package ships: launchers, Start menu entries, PATH, setup pages.
           python -I scripts/ci/check_msi.py tables $msi[0].FullName
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName

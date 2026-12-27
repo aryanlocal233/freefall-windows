@@ -125,8 +125,16 @@ def _secret_env_names() -> set[str]:
 
 
 def configured_secrets() -> list[str]:
-    """Values of every key env var that is set, longest first."""
+    """Values of every key env var that is set and, on Windows, every key
+    saved in Credential Manager for Freefall, longest first."""
+    from . import key_store
+
     values = {os.environ.get(n, "") for n in _secret_env_names()}
+    if key_store.available():
+        try:
+            values.update(key_store.load_all().values())
+        except (key_store.KeyStoreError, OSError):
+            pass  # redaction must still work when the credential store cannot be read
     return sorted((v for v in values if len(v) >= _MIN_SECRET_LEN), key=len, reverse=True)
 
 

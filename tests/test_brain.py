@@ -55,6 +55,52 @@ def test_lines_after_a_rejected_line_never_run():
     assert "no valid command lines" not in told
 
 
+def test_windows_cli_replans_unknown_return_and_still_asks_before_deleting(monkeypatch):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "windows")
+    brain, provider, backend, _ = make(
+        ['press return\ntype "must not run"\n', "click 10 10\npress shift+delete\n"],
+        platform="windows",
+        windows_cli=True,
+        dry_run=False,
+        app_response_timeout_s=0.01,
+    )
+    asked = []
+
+    async def deny(cmd, verdict):
+        asked.append(cmd.raw)
+        return False
+
+    brain.gate.live = True
+    brain.gate.confirm = deny
+    printed = []
+    brain.print = printed.append
+    result = asyncio.run(brain.run("Find the file, then delete it"))
+    assert result.status == "stopped"
+    assert asked == ["press shift+delete"]
+    assert "step 1.1 not-run" in printed
+    assert [e.kind for e in backend.posted] == ["mouse_move", "mouse_down", "mouse_up"]
+    assert "click the visible control" in provider.calls[1]["messages"][1].content
+
+
+def test_windows_cli_retries_a_screen_change_before_spending_a_turn(monkeypatch):
+    brain, _, _, _ = make('done "finished"\n', windows_cli=True, max_turns=1)
+    normal_turn = brain._turn
+    turns = []
+
+    async def turn(number):
+        turns.append(number)
+        if len(turns) < 3:
+            brain.interrupt("needs_replan")
+            return 0, True
+        return await normal_turn(number)
+
+    monkeypatch.setattr(brain, "_turn", turn)
+    assert asyncio.run(brain.run("test")).status == "done"
+    assert turns == [1, 1, 1]
+
+
 def test_a_rejected_line_stops_the_rest_of_its_reply_but_not_the_run():
     # Off screen, then a type that would go into whichever field has focus,
     # then a done that would end the task on a step that never ran.
