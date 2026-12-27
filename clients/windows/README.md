@@ -49,7 +49,7 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 |---|---|---|
 | Process identity, window list | `OpenProcess` + `GetProcessTimes` (exited processes refused), `EnumWindows`, `IsWindowVisible`, `IsIconic`, `DWMWA_CLOAKED`, `DWMWA_EXTENDED_FRAME_BOUNDS` | `winlist.rs` |
 | Capture, full screen | Windows.Graphics.Capture monitor item, D3D11 staging readback, WIC JPEG | `frame.rs` (crop, fit the longer edge to 1920) |
-| Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target | `frame.rs` (composite), `winlist.rs` (paint order) |
+| Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target; a window that grows past its capture gets a new one at the new size, started after the old one is closed (Windows 10 sends nothing to a second capture of the same window); until the new one sends its first frame the old cut-off picture is not used: if it does not start or sends nothing in 2 s, the grab fails and the next one opens a fresh capture | `frame.rs` (composite), `winlist.rs` (paint order) |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
 | Password manager windows (desktop apps) | The visible part blacked out of every frame before JPEG, full screen and Private mode: windows whose app image (QueryFullProcessImageNameW) is 1Password, Bitwarden, KeePassXC, KeePass, Dashlane, LastPass, Proton Pass or CredentialUIBroker, and Explorer's window titled exactly "Credential Manager"; a window above covers it unless it is layered, click-through (WS_EX_LAYERED, WS_EX_TRANSPARENT) or left out of capture (GetWindowDisplayAffinity); the list is read before and after each grab; `--show-password-managers` turns it off | `winlist.rs` (`password_manager_rects`), `win/capture.rs` |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
@@ -190,7 +190,7 @@ pinned in the script), the brain and its dependencies next to it,
 menu entry. Only `bin\` goes on PATH, so `bin\freefall-brain.cmd` runs the
 brain launcher one folder up: `freefall-brain.cmd` (arguments pass through,
 e.g. `--port 8799`) and `freefall-windows` both work by name in a new terminal
-(public #1105). `bin\freefall.cmd` runs the bundled brain's command line by
+(public #1105). `bin\freefall.exe` runs the bundled brain's command line by
 name, so `freefall keys set openai`, `freefall keys list`, `freefall keys
 remove openai` and `freefall doctor` work from any new terminal after
 installing the MSI. The build needs a host Python 3.13 (the bundled Python's
@@ -281,7 +281,7 @@ and the .NET Framework 4.8 targeting pack for the widget.
 - **Package check.** Before installing anything, the `msi` CI job and the
   release job run `scripts/ci/check_msi.py tables` on the built MSI. It reads
   the MSI's own database and fails unless it ships `freefall.cmd`, both
-  `freefall-brain.cmd` copies, `bin\freefall.cmd`, the client, the widget
+  `freefall-brain.cmd` copies, `bin\freefall.exe`, the client, the widget
   (`bin\freefall-widget.exe`), the brain's `python.exe` and `LICENSE.txt`, the
   Start menu entries "Freefall" (running `freefall.cmd`) and "Freefall Widget"
   (running `bin\freefall-widget.exe`), the PATH entry, the setup pages and the
@@ -302,7 +302,7 @@ and the .NET Framework 4.8 targeting pack for the widget.
   widget passes `--selftest`, and, with the PATH a new terminal gets, that
   `freefall.cmd`, `freefall-brain.cmd`, `freefall-windows` and
   `freefall-widget` are found by name, the brain answers `--help` and
-  `freefall.cmd keys list` runs the bundled CLI. Then it uninstalls and
+  `freefall --help` runs the bundled CLI. Then it uninstalls and
   checks that the entry, both Start menu entries and the folder are gone.
 
 - **Signed Python.** Windows Smart App Control, which runs only signed or

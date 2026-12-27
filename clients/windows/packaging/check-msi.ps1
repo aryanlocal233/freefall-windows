@@ -12,8 +12,9 @@
   - the installed files are there, the installed brain imports, with the
     parts of pywin32 that mcp uses, and the installed widget passes its
     --selftest (it loads on the built-in .NET Framework 4.8);
-  - bin\ is on the machine PATH, and freefall-brain.cmd, freefall-windows.exe
-    and freefall-widget.exe found by name there are the installed ones;
+  - bin\ is on the machine PATH, and freefall.exe, freefall-brain.cmd,
+    freefall-windows.exe and freefall-widget.exe found by name there are the
+    installed ones;
   - removing it takes away the entry, the Start menu entries, the folder and
     the PATH entry.
   Both msiexec logs are written next to the MSI.
@@ -68,7 +69,7 @@ if ($Entry.Publisher -ne "Freefall") { throw "Apps and features: publisher '$($E
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "bin\freefall-widget.exe", "bin\freefall-widget.exe.config", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall.exe", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "bin\freefall-widget.exe", "bin\freefall-widget.exe.config", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 
@@ -89,7 +90,7 @@ Push-Location -LiteralPath $env:TEMP
 $OldPath = $env:Path
 $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 try {
-  foreach ($Name in @("freefall.cmd", "freefall-brain.cmd", "freefall-windows.exe", "freefall-widget.exe")) {
+  foreach ($Name in @("freefall.exe", "freefall-brain.cmd", "freefall-windows.exe", "freefall-widget.exe")) {
     $Found = @(& where.exe $Name 2>$null)
     if ($LASTEXITCODE -ne 0 -or -not $Found) { throw "$Name is not on PATH after install" }
     $Want = Join-Path $BinDir $Name
@@ -100,11 +101,41 @@ try {
   $Help = & cmd.exe /d /c "freefall-brain.cmd --help" | Out-String
   if ($LASTEXITCODE -ne 0 -or $Help -notmatch "usage") { throw "freefall-brain.cmd --help by name failed: $Help" }
   Write-Host "freefall-brain.cmd by name: starts the brain"
-  # By name, through bin\freefall.cmd, the bundled brain's command line: keys
-  # list prints names only and fails if the CLI or the bundled Python cannot run.
-  $Keys = & cmd.exe /d /c "freefall.cmd keys list" | Out-String
-  if ($LASTEXITCODE -ne 0 -or $Keys -notmatch "Keys \(names only") { throw "freefall.cmd keys list by name failed: $Keys" }
-  Write-Host "freefall.cmd by name: keys list"
+  # freefall by name is the command line (public #2555): --help prints its
+  # usage instead of asking for a task.
+  $Usage = & cmd.exe /d /c "freefall --help" | Out-String
+  if ($LASTEXITCODE -ne 0 -or $Usage -notmatch "usage" -or $Usage -match "What should Freefall do") { throw "freefall --help by name failed: $Usage" }
+  # Each argument arrives as typed, and nothing in it runs as a command: from
+  # cmd.exe, from PowerShell and from a program's argument list. argparse
+  # names the extra argument back ("unrecognized arguments: a&echo PWNED",
+  # exit 2), so the brain never starts. A launcher that let cmd.exe parse the
+  # arguments again would print PWNED on a line of its own.
+  # Each caller gets its command line exactly as written here (no PowerShell
+  # quoting in between), with this PATH, and both output streams are read.
+  function Invoke-CommandLine([string] $Exe, [string] $Line) {
+    $Start = New-Object System.Diagnostics.ProcessStartInfo $Exe, $Line
+    $Start.UseShellExecute = $false
+    $Start.RedirectStandardOutput = $true
+    $Start.RedirectStandardError = $true
+    $Run = [System.Diagnostics.Process]::Start($Start)
+    $Err = $Run.StandardError.ReadToEndAsync()
+    $Said = $Run.StandardOutput.ReadToEnd() + $Err.Result
+    $Run.WaitForExit()
+    $Said
+  }
+  $Arg = "a&echo PWNED"
+  $BundledPython = Join-Path $InstallDir "brain\python\python.exe"
+  $Tried = [ordered]@{
+    "cmd.exe" = @("cmd.exe", '/d /c freefall run "a&echo PWNED"')
+    "PowerShell" = @("powershell.exe", "-NoProfile -NonInteractive -Command freefall run 'a&echo PWNED'")
+    "an argument list" = @($BundledPython, '-I -B -c "import subprocess; r = subprocess.run([''freefall'', ''run'', ''a&echo PWNED''], capture_output=True, text=True); print(r.returncode, r.stdout + r.stderr)"')
+  }
+  foreach ($Way in $Tried.Keys) {
+    $Said = Invoke-CommandLine $Tried[$Way][0] $Tried[$Way][1]
+    if ($Said -match "(?m)^\s*PWNED\s*$") { throw "freefall from $($Way): part of an argument ran as a command: $Said" }
+    if (-not $Said.Contains("unrecognized arguments: $Arg")) { throw "freefall from $($Way): the argument did not arrive whole: $Said" }
+    Write-Host "freefall from $($Way): '$Arg' arrives whole, nothing else runs"
+  }
   # The installed widget loads on the built-in .NET Framework 4.8 and runs
   # its parser/plumbing self-test without opening a window.
   $WidgetExe = Join-Path $BinDir "freefall-widget.exe"

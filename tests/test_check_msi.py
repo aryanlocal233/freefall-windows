@@ -46,7 +46,7 @@ def good() -> dict:
         "Component": [
             c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cBrain", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))
         ]
-        + [c("cBinBrain", BIN), c("cBinCli", BIN), c("cExe", BIN), c("cPy", PY), c("cWidget", BIN)],
+        + [c("cBinBrain", BIN), c("cExe", BIN), c("cPy", PY), c("cCli", BIN), c("cWidget", BIN)],
         "File": [
             f("fLaunch", "cLaunch", "abcd.cmd|freefall.cmd"),
             f("fBrain", "cBrain", "efgh.cmd|freefall-brain.cmd"),
@@ -54,7 +54,7 @@ def good() -> dict:
             f("fBinBrain", "cBinBrain", "ijkl.cmd|freefall-brain.cmd"),
             f("fExe", "cExe", "mnop.exe|freefall-windows.exe"),
             f("fPy", "cPy", "python.exe"),
-            f("fBinCli", "cBinCli", "qrst.cmd|freefall.cmd"),
+            f("fCli", "cCli", "qrst.exe|freefall.exe"),
             f("fWidget", "cWidget", "uvwx.exe|freefall-widget.exe"),
         ],
         "Shortcut": [
@@ -89,7 +89,7 @@ def good() -> dict:
 def v020() -> dict:
     """What the published v0.2.0 MSI holds: no launchers, Shortcut, Dialog or CustomAction table."""
     t = good()
-    t["File"] = [r for r in t["File"] if r["File"] not in ("fLaunch", "fBinBrain", "fBinCli", "fWidget")]
+    t["File"] = [r for r in t["File"] if r["File"] not in ("fLaunch", "fBinBrain", "fCli", "fWidget")]
     for name in ("Shortcut", "Dialog", "CustomAction"):
         del t[name]
     t["InstallUISequence"] = [{"Action": "CostFinalize"}, {"Action": "ExecuteAction"}]
@@ -100,7 +100,7 @@ def test_a_complete_package_passes():
     assert check_msi.problems(good()) == []
     paths = check_msi.install_paths(good())
     assert paths["fPy"] == "brain\\python\\python.exe" and paths["fLaunch"] == "freefall.cmd"
-    assert paths["fBinCli"] == "bin\\freefall.cmd"
+    assert paths["fCli"] == "bin\\freefall.exe"
 
 
 def test_the_v020_package_fails_on_every_missing_piece():
@@ -108,7 +108,7 @@ def test_the_v020_package_fails_on_every_missing_piece():
     for needle in (
         "no freefall.cmd",
         "no bin\\freefall-brain.cmd",
-        "no bin\\freefall.cmd",
+        "no bin\\freefall.exe",
         "no bin\\freefall-widget.exe",
         "no Shortcut table",
         "ExitDialog",
@@ -126,7 +126,8 @@ def test_the_v020_package_fails_on_every_missing_piece():
         # The brain launcher in the top folder only: not found by name on PATH.
         (lambda t: t["File"].pop(3), "no bin\\freefall-brain.cmd"),
         (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
-        (lambda t: t["File"].pop(6), "no bin\\freefall.cmd"),
+        # The freefall command on PATH (public #2555).
+        (lambda t: t["File"].pop(6), "no bin\\freefall.exe"),
         (lambda t: t["File"].pop(7), "no bin\\freefall-widget.exe"),
         (lambda t: t["Component"][0].update(Directory_=BIN), "no freefall.cmd"),
         (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]freefall-brain.cmd"), "no Start menu entry"),

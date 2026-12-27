@@ -62,32 +62,51 @@ $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".c
 $PreviousRustFlags = $env:RUSTFLAGS
 $PreviousEncodedRustFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
-  # CARGO_ENCODED_RUSTFLAGS is separated by 0x1f, so a checkout or cargo home
-  # with spaces ("Dev Projects") stays one argument to rustc.
+  # RUSTFLAGS is split at spaces. With a space in either path ("Dev Projects")
+  # use CARGO_ENCODED_RUSTFLAGS, separated by 0x1f, so each path stays one
+  # argument to rustc.
   $env:RUSTFLAGS = $null
   $env:CARGO_ENCODED_RUSTFLAGS = @(
     "-C", "target-feature=+crt-static",
     "--remap-path-prefix=$Root=freefall",
     "--remap-path-prefix=$CargoHome=cargo"
   ) -join [char]0x1f
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
+  if (-not "$Root$CargoHome".Contains(" ")) {
+    $env:RUSTFLAGS = $env:CARGO_ENCODED_RUSTFLAGS.Replace([string][char]0x1f, " ")
+    $env:CARGO_ENCODED_RUSTFLAGS = $null
+  }
+  # Cargo may put the release in a short CARGO_TARGET_DIR or a target-specific
+  # subfolder. Only stage the executable this build reported.
+  $Client = @(
+    cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows --message-format=json-render-diagnostics |
+      ForEach-Object { $_ | ConvertFrom-Json } |
+      Where-Object { $_.reason -eq "compiler-artifact" -and $_.target.name -eq "freefall-windows" -and $_.executable } |
+      Select-Object -ExpandProperty executable
+  )
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
   $env:CARGO_ENCODED_RUSTFLAGS = $PreviousEncodedRustFlags
 }
-Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
+if ($Client.Count -ne 1) { throw "cargo did not report exactly one freefall-windows executable" }
+Copy-Item -LiteralPath $Client[0] -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-windows.exe")
 if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
 # The floating widget: built from this checkout (dotnet, .NET Framework 4.8)
 # and self-tested, then staged next to the client so bin\ on PATH finds it
 # and a Start menu shortcut can point at it.
-& (Join-Path $Root "clients\windows\widget\build-widget.ps1") -Version $Version -OutDir (Join-Path $Stage "bin")
-if ($LASTEXITCODE -ne 0) { throw "the widget build failed" }
-# Managed code on the built-in .NET Framework, but check the imports all the
-# same: a retarget or a native dependency must not bring in a VC++ runtime.
-& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-widget.exe")
-if ($LASTEXITCODE -ne 0) { throw "the widget needs a Visual C++ runtime DLL (see above)" }
+# A checkout without the widget builds the rest; check_msi.py then fails the
+# package for the missing bin\freefall-widget.exe.
+if (Test-Path -LiteralPath (Join-Path $Root "clients\windows\widget\build-widget.ps1")) {
+  & (Join-Path $Root "clients\windows\widget\build-widget.ps1") -Version $Version -OutDir (Join-Path $Stage "bin")
+  if ($LASTEXITCODE -ne 0) { throw "the widget build failed" }
+  # Managed code on the built-in .NET Framework, but check the imports all the
+  # same: a retarget or a native dependency must not bring in a VC++ runtime.
+  & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-widget.exe")
+  if ($LASTEXITCODE -ne 0) { throw "the widget needs a Visual C++ runtime DLL (see above)" }
+} else {
+  Write-Warning "clients\windows\widget\build-widget.ps1 is missing: no widget in this package"
+}
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
@@ -204,6 +223,13 @@ if ($LASTEXITCODE -ne 0) { throw "pip could not install the locked wheels" }
 if ($LASTEXITCODE -ne 0) { throw "pip installed something that is not an exact pin" }
 & $Pip @Common --target $SitePackages --no-build-isolation --no-index $Root
 if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
+# bin\freefall.exe, the freefall command on PATH (public #2555): the console-
+# script launcher this venv's pip writes for freefall.cli, pointed at the
+# bundled Python relative to itself (make_launcher.py). It hands the command
+# line on as typed, so cmd.exe never parses the arguments a second time: a
+# .cmd with %* ran whatever followed an unquoted & | < > or ^.
+& $Pip -I (Join-Path $Here "make_launcher.py") (Join-Path $Stage "bin")
+if ($LASTEXITCODE -ne 0) { throw "could not write bin\freefall.exe" }
 Remove-Item -LiteralPath $BuildVenv -Recurse -Force
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
@@ -255,15 +281,16 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
+# The freefall command runs the bundled brain from the stage, as it will from Program Files.
+$Usage = & (Join-Path $Stage "bin\freefall.exe") --help | Out-String
+if ($LASTEXITCODE -ne 0 -or -not $Usage.Contains("usage")) { throw "bin\freefall.exe --help failed: $Usage" }
 # The launchers: freefall.cmd (the Start menu entry) starts the brain through
 # freefall-brain.cmd and asks for tasks; bin\freefall-brain.cmd runs that one
-# from PATH, which holds only bin\ (public #1105), and bin\freefall.cmd runs
-# the brain's command line from PATH (keys set/list/remove, doctor). cmd.exe
-# runs them, so no new program ships. Written with CRLF line ends: cmd can
-# miss a `goto` label in a file with LF only, whatever the checkout's line
-# ends are.
+# from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
+# new program ships (bin\freefall.exe above is pip's own launcher). Written with CRLF line ends: cmd can miss a `goto` label
+# in a file with LF only, whatever the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall.cmd")) {
+foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
   if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
