@@ -578,3 +578,28 @@ def test_unicode_newlines_and_tabs_use_virtual_keys(monkeypatch):
     assert dispatched[7].ki.wVk == W.VK_NAMES["tab"] and dispatched[7].ki.dwFlags == W.KEYEVENTF_KEYUP
     assert dispatched[8].ki.wScan == ord("c") and dispatched[8].ki.dwFlags == W.KEYEVENTF_UNICODE
     assert [d.ki.wScan for d in dispatched[10:]] == [0xD83D, 0xD83D, 0xDE00, 0xDE00]
+
+
+def test_long_text_is_pasted_into_notepad_and_typed_elsewhere(backend, monkeypatch):
+    from freefall.act import win_paste
+    from freefall.act.events import OSEvent
+
+    instance, sent = backend
+    instance.paste_long_text = True
+    pasted: list[str] = []
+
+    def fake_paste(text, press_ctrl_v):
+        pasted.append(text)
+        press_ctrl_v()
+        return True
+
+    monkeypatch.setattr(win_paste, "paste", fake_paste)
+    long, short = "a" * win_paste.PASTE_FROM_CHARS, "hi"
+    monkeypatch.setattr(win_paste, "foreground_app", lambda: "notepad.exe")
+    instance.post(OSEvent("unicode", text=long))
+    assert pasted == [long] and len(sent) == 4  # ctrl down, v down, v up, ctrl up
+    instance.post(OSEvent("unicode", text=short))
+    assert pasted == [long] and len(sent) == 6
+    monkeypatch.setattr(win_paste, "foreground_app", lambda: "cmd.exe")
+    instance.post(OSEvent("unicode", text=long))
+    assert pasted == [long] and len(sent) == 6 + len(long)

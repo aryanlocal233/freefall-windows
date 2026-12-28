@@ -13,6 +13,7 @@ from ctypes import wintypes
 
 from .._win32 import OUR_TAG, ensure_dpi_aware
 from ..open_links import SCHEME, link_error
+from . import win_paste
 from .events import OSEvent
 
 INPUT_MOUSE = 0
@@ -198,7 +199,11 @@ class WindowsBackend:
     # (server/dispatch.py WINDOWS_DRIVE_TYPE_CHARS). Executor refuses longer.
     max_type_chars = 1_000
 
+    # Off unless __init__ runs: tests that build a bare backend never touch the clipboard.
+    paste_long_text = False
+
     def __init__(self) -> None:
+        self.paste_long_text = True
         ensure_dpi_aware()
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
@@ -248,6 +253,11 @@ class WindowsBackend:
             flags |= KEYEVENTF_EXTENDEDKEY
         return [_key_input(vk=vk, scan=scan, flags=flags)]
 
+    def _press_ctrl_v(self) -> None:
+        ctrl, v = virtual_key("control"), virtual_key("v")
+        for key, up in ((ctrl, False), (v, False), (v, True), (ctrl, True)):
+            self._dispatch(self._vk_inputs(key, up=up))
+
     def post(self, e: OSEvent) -> None:
         if e.kind == "sleep":
             time.sleep(e.ms / 1000.0)
@@ -287,6 +297,13 @@ class WindowsBackend:
             # records dropped and repeated characters in Windows 11 Notepad while
             # SendInput accepted every record. A surrogate pair stays in one call.
             text = (e.text or "").replace("\r\n", "\n")
+            if (
+                self.paste_long_text
+                and len(text) >= win_paste.PASTE_FROM_CHARS
+                and win_paste.foreground_app() in win_paste.PASTE_APPS
+                and win_paste.paste(text, self._press_ctrl_v)
+            ):
+                return
             for n, ch in enumerate(text):
                 if n:
                     time.sleep(TYPE_GAP_S)
