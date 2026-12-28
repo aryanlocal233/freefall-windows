@@ -99,6 +99,11 @@ class Executor:
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
+            # A backend that pastes long text needs it in one piece, not in
+            # the small chunks typing is split into.
+            pastes = getattr(self.backend, "pastes", None)
+            if cmd.verb == "type" and self.live and pastes is not None and pastes(cmd.args["text"]):
+                res.events = [OSEvent("unicode", text=cmd.args["text"], flags=res.events[0].flags)]
         except Exception as exc:
             res.error = str(exc)
             return res

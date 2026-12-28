@@ -253,6 +253,14 @@ class WindowsBackend:
             flags |= KEYEVENTF_EXTENDEDKEY
         return [_key_input(vk=vk, scan=scan, flags=flags)]
 
+    def pastes(self, text: str) -> bool:
+        """True when `text` goes in by pasting: long text into Notepad."""
+        return (
+            self.paste_long_text
+            and len(text) >= win_paste.PASTE_FROM_CHARS
+            and win_paste.foreground_app() in win_paste.PASTE_APPS
+        )
+
     def _press_ctrl_v(self) -> None:
         ctrl, v = virtual_key("control"), virtual_key("v")
         for key, up in ((ctrl, False), (v, False), (v, True), (ctrl, True)):
@@ -297,12 +305,7 @@ class WindowsBackend:
             # records dropped and repeated characters in Windows 11 Notepad while
             # SendInput accepted every record. A surrogate pair stays in one call.
             text = (e.text or "").replace("\r\n", "\n")
-            if (
-                self.paste_long_text
-                and len(text) >= win_paste.PASTE_FROM_CHARS
-                and win_paste.foreground_app() in win_paste.PASTE_APPS
-                and win_paste.paste(text, self._press_ctrl_v)
-            ):
+            if self.pastes(text) and win_paste.paste(text, self._press_ctrl_v):
                 return
             for n, ch in enumerate(text):
                 if n:

@@ -603,3 +603,26 @@ def test_long_text_is_pasted_into_notepad_and_typed_elsewhere(backend, monkeypat
     monkeypatch.setattr(win_paste, "foreground_app", lambda: "cmd.exe")
     instance.post(OSEvent("unicode", text=long))
     assert pasted == [long] and len(sent) == 6 + len(long)
+
+
+def test_a_long_type_line_reaches_notepad_as_one_paste(backend, monkeypatch):
+    """Through the executor, which splits typed text into small chunks."""
+    import asyncio
+
+    from freefall.act import win_paste
+    from freefall.act.executor import Executor
+    from freefall.commands import parse_line
+    from freefall.clock import SessionClock
+    from freefall.safety.killswitch import KillSwitch
+
+    instance, _ = backend
+    instance.paste_long_text = True
+    pasted: list[str] = []
+    monkeypatch.setattr(win_paste, "foreground_app", lambda: "notepad.exe")
+    monkeypatch.setattr(win_paste, "paste", lambda text, press: pasted.append(text) or True)
+    text = "I am an AI assistant that helps with writing and research. " * 3
+    executor = Executor(instance, SessionClock(), KillSwitch(), live=True)
+    cmd = parse_line(f'type "{text}"', width=1280, height=720)
+    res = asyncio.run(executor.execute(cmd, None))
+    assert res.error is None
+    assert pasted == [text]
