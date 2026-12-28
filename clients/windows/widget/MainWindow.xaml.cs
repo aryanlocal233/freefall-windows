@@ -297,6 +297,8 @@ namespace FreefallWidget
             if (task.Length == 0) { InputBox.Focus(); return; }
 
             ResetRunUi(task, live);
+            string folder = live ? CliText.FolderShortcut(task) : null;
+            if (folder != null) { OpenFolder(folder); return; }
             if (!_runner.Start(task, live, out string error))
             {
                 _timer.Stop();
@@ -322,6 +324,27 @@ namespace FreefallWidget
             RunButton.IsEnabled = false;
             ModeDryButton.IsEnabled = false;
             ModeLiveButton.IsEnabled = false;
+        }
+
+        // No model, screenshot or CLI: Explorer opens the folder itself.
+        private void OpenFolder(string folder)
+        {
+            StopButton.Visibility = Visibility.Collapsed;
+            HeaderStopButton.Visibility = Visibility.Collapsed;
+            try
+            {
+                string explorer = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                using (Process.Start(explorer, folder)) { }
+                InputBox.Text = "";
+                ShowResult(new ResultInfo { Status = "done", Summary = "Asked File Explorer to open the folder." });
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                _timer.Stop();
+                SetStatus("Error", Cutaway, false);
+                ShowResultCard("Couldn't open the folder", ex.Message, Cutaway, Frozen("#26FF5577"), "!", false);
+            }
         }
 
         private void ResetRunUi(string task, bool live)

@@ -41,6 +41,25 @@ namespace FreefallWidget
     /// <summary>Pure text helpers, shared with --selftest.</summary>
     public static class CliText
     {
+        private static readonly Regex FolderRequest = new Regex(
+            @"^\s*(?:please\s+)?open\s+(?:(?:my|the)\s+)?(downloads|documents|desktop)(?:\s+folder)?\s*[.!]?\s*$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>The Explorer address for a request that only opens one of
+        /// the user's own folders, or null. A fixed list: nothing the user
+        /// types is passed to Explorer, and anything longer goes to the model.</summary>
+        public static string FolderShortcut(string task)
+        {
+            Match m = FolderRequest.Match(task ?? "");
+            if (!m.Success) return null;
+            switch (m.Groups[1].Value.ToLowerInvariant())
+            {
+                case "downloads": return "shell:Downloads";
+                case "documents": return "shell:Personal";
+                default: return "shell:Desktop";
+            }
+        }
+
         private static readonly Regex Stamp = new Regex(@"^\[\s*\d+(?:\.\d+)?\]\s?", RegexOptions.Compiled);
         private static readonly Regex ResultRest = new Regex(
             @"^after\s+(?<turns>\d+)\s+turn\(s\),\s*(?<cmds>\d+)\s+command\(s\)(?:\s*[;:]\s*(?:model claimed:\s*)?(?<summary>.*))?$",
