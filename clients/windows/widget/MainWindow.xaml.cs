@@ -297,8 +297,8 @@ namespace FreefallWidget
             if (task.Length == 0) { InputBox.Focus(); return; }
 
             ResetRunUi(task, live);
-            string folder = live ? CliText.FolderShortcut(task) : null;
-            if (folder != null) { OpenFolder(folder); return; }
+            Shortcut shortcut = live ? Shortcuts.Match(task, Shortcuts.InstalledApps) : null;
+            if (shortcut != null) { OpenShortcut(shortcut); return; }
             if (!_runner.Start(task, live, out string error))
             {
                 _timer.Stop();
@@ -326,8 +326,8 @@ namespace FreefallWidget
             ModeLiveButton.IsEnabled = false;
         }
 
-        // No model, screenshot or CLI: Explorer opens the folder itself.
-        private void OpenFolder(string folder)
+        // No model, screenshot or CLI: Explorer opens the target itself.
+        private void OpenShortcut(Shortcut shortcut)
         {
             StopButton.Visibility = Visibility.Collapsed;
             HeaderStopButton.Visibility = Visibility.Collapsed;
@@ -335,15 +335,15 @@ namespace FreefallWidget
             {
                 string explorer = System.IO.Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                using (Process.Start(explorer, folder)) { }
+                using (Process.Start(explorer, "\"" + shortcut.Target + "\"")) { }
                 InputBox.Text = "";
-                ShowResult(new ResultInfo { Status = "done", Summary = "Asked File Explorer to open the folder." });
+                ShowResult(new ResultInfo { Status = "done", Summary = "Asked Windows to open " + shortcut.Name + "." });
             }
             catch (System.ComponentModel.Win32Exception ex)
             {
                 _timer.Stop();
                 SetStatus("Error", Cutaway, false);
-                ShowResultCard("Couldn't open the folder", ex.Message, Cutaway, Frozen("#26FF5577"), "!", false);
+                ShowResultCard("Couldn't open " + shortcut.Name, ex.Message, Cutaway, Frozen("#26FF5577"), "!", false);
             }
         }
 

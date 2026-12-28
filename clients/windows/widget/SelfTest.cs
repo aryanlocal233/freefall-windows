@@ -60,11 +60,22 @@ namespace FreefallWidget
             Equal("Note: monitor off", CliText.PrettyNote("warning: monitor off"), "warning note");
             Equal("Refusing --live without the input monitor", CliText.PrettyNote("refusing --live without the input monitor"), "refusing note");
             Equal("High risk", CliText.Sentence("high risk"), "sentence");
-            Equal("shell:Downloads", CliText.FolderShortcut("open my Downloads folder"), "downloads shortcut");
-            Equal("shell:Personal", CliText.FolderShortcut("Open documents."), "documents shortcut");
-            Equal("shell:Desktop", CliText.FolderShortcut("please open the desktop"), "desktop shortcut");
-            Check(CliText.FolderShortcut("open downloads and delete everything") == null, "longer request goes to the model");
-            Check(CliText.FolderShortcut("open the download folder of chrome") == null, "other folder goes to the model");
+            Func<IEnumerable<KeyValuePair<string, string>>> apps = () => new[]
+            {
+                new KeyValuePair<string, string>("Uninstall Thing", "u"),
+                new KeyValuePair<string, string>("Google Chrome", "Chrome"),
+                new KeyValuePair<string, string>("Notepad", "Notepad!App"),
+            };
+            Func<string, string> target = t => { Shortcut x = Shortcuts.Match(t, apps); return x == null ? "model" : x.Target; };
+            Equal("shell:Downloads", target("open my Downloads folder"), "downloads shortcut");
+            Equal("shell:My Pictures", target("open pictures folder"), "pictures shortcut");
+            Equal("shell:AppsFolder\\Chrome", target("Open chrome."), "app by alias");
+            Equal("shell:AppsFolder\\Notepad!App", target("launch notepad app"), "installed app");
+            Equal("https://www.youtube.com", target("open yt"), "site shortcut");
+            Equal("model", target("open notepad and type hello"), "longer request goes to the model");
+            Equal("model", target("open downloads and delete everything"), "destructive request goes to the model");
+            Equal("model", target("open uninstall thing"), "uninstallers go to the model");
+            Equal("model", target("open the download folder of chrome"), "unknown name goes to the model");
 
             ResultInfo r = CliText.ParseResult("[  5.047] result: done after 2 turn(s), 6 command(s): Opened the Downloads folder");
             Check(r != null && r.Status == "done" && r.Turns == 2 && r.Commands == 6 && r.Summary == "Opened the Downloads folder", "parse done result");
