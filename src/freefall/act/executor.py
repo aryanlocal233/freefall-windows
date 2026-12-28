@@ -18,6 +18,11 @@ from .mapping import Mapping
 INPUT_VERBS = {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait"}
 
 
+# Own-cursor mode: this line cannot be done without the user's pointer.
+NEEDS_MOUSE = "needs the real mouse"
+POINTER_ACTIONS = {"click", "double", "drag", "scroll"}
+
+
 def type_refusal(n: int, limit: int) -> str | None:
     """Why a type line of `n` characters is refused where one line types at
     most `limit`, else None."""
@@ -81,6 +86,17 @@ class Executor:
                 res.posted_t = self.clock.now()
                 res.injected = res.error is None
             return res
+        if self.live and getattr(self.backend, "own_cursor", False) and not cmd.args.get("real_mouse"):
+            mouse_hold = cmd.verb == "hold" and cmd.args.get("key") == "mouse"
+            if cmd.verb in POINTER_ACTIONS or mouse_hold:
+                return await self._without_mouse(res, frame)
+            if cmd.verb == "move":
+                # Only the drawn cursor moves.
+                if frame is not None:
+                    self.backend.show_cursor(*Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
+                res.posted_t = self.clock.now()
+                res.injected = True
+                return res
         if cmd.verb == "copy" and self.live:
             res.error = "copy needs the Freefall app client"
             return res
@@ -107,6 +123,9 @@ class Executor:
         except Exception as exc:
             res.error = str(exc)
             return res
+        borrowed = None
+        if cmd.args.get("real_mouse"):
+            borrowed = self.backend.cursor_position()
         try:
             await self._post_events(res)
         except BaseException:
@@ -114,8 +133,28 @@ class Executor:
             raise
         if res.error:
             self.release_all()
+        if borrowed is not None and self.held.button is None:
+            await asyncio.sleep(0.05)  # let the click land before the pointer goes back
+            self.backend.restore_cursor(borrowed)
         res.posted_t = self.clock.now()
         res.injected = self.live and res.error is None
+        return res
+
+    async def _without_mouse(self, res: ExecResult, frame: Frame | None) -> ExecResult:
+        """A left click through UI Automation; anything else needs the mouse."""
+        cmd = res.command
+        if self.killswitch.stopped:
+            res.error = "stopped by kill switch"
+            return res
+        single = cmd.verb == "click" and cmd.args.get("button") == "left" and cmd.args.get("count") == 1
+        if frame is not None and "x" in cmd.args:
+            x, y = Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"])
+            self.backend.show_cursor(x, y)
+            if single and not self.held.keys and await asyncio.to_thread(self.backend.click_without_mouse, x, y):
+                res.posted_t = self.clock.now()
+                res.injected = True
+                return res
+        res.error = NEEDS_MOUSE
         return res
 
     async def _post_events(self, res: ExecResult) -> None:

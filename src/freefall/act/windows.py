@@ -13,7 +13,7 @@ from ctypes import wintypes
 
 from .._win32 import OUR_TAG, ensure_dpi_aware
 from ..open_links import SCHEME, link_error
-from . import win_paste
+from . import win_paste, win_uia
 from .events import OSEvent
 
 INPUT_MOUSE = 0
@@ -201,9 +201,12 @@ class WindowsBackend:
 
     # Off unless __init__ runs: tests that build a bare backend never touch the clipboard.
     paste_long_text = False
+    # Set by the widget: clicks go through UI Automation, not the user's mouse.
+    own_cursor = False
 
     def __init__(self) -> None:
         self.paste_long_text = True
+        self.own_cursor = os.environ.get("FREEFALL_OWN_CURSOR") == "1"
         ensure_dpi_aware()
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
@@ -252,6 +255,20 @@ class WindowsBackend:
         if vk in EXTENDED_VKS:
             flags |= KEYEVENTF_EXTENDEDKEY
         return [_key_input(vk=vk, scan=scan, flags=flags)]
+
+    def show_cursor(self, x: float, y: float) -> None:
+        """Tell the widget where to draw Freefall's own cursor (screen pixels)."""
+        print(f"[cursor] {round(x)} {round(y)}", flush=True)
+
+    def click_without_mouse(self, x: float, y: float) -> bool:
+        return win_uia.click_at(round(x), round(y))
+
+    def cursor_position(self) -> tuple[int, int] | None:
+        point = wintypes.POINT()
+        return (point.x, point.y) if self._user32.GetCursorPos(ctypes.byref(point)) else None
+
+    def restore_cursor(self, at: tuple[int, int]) -> None:
+        self._user32.SetCursorPos(*at)
 
     def pastes(self, text: str) -> bool:
         """True when `text` goes in by pasting: long text into Notepad."""

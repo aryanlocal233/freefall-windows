@@ -9,6 +9,8 @@ One command per line; a line is executed as soon as its newline arrives.
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
+    shell "Get-Date"   (Windows CLI: one PowerShell line, hidden window, asks
+                                       the user every time)
     open "Safari" | open "Downloads"  (open or bring forward an app, or open a
                                        folder; the client resolves the name)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
@@ -42,6 +44,7 @@ from typing import Any, Union
 
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
+from .act.win_terminal import shell_error
 from .open_links import link_error
 from .typed_text import remember as remember_typed
 
@@ -66,6 +69,7 @@ VERBS = {
     "point",
     "focus",
     "open",
+    "shell",
     "ink",
     "copy",
 } | INK_VERBS
@@ -421,6 +425,16 @@ def parse_line(
 
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
+
+    if verb == "shell":
+        # Taken as written, with no escapes: C:\temp stays C:\temp, and what
+        # the user approves is exactly what runs.
+        if len(rest) < 2 or rest[0] not in "\"'" or rest[-1] != rest[0]:
+            return None if m.group(1)[0].isupper() else bad('shell needs a quoted command: shell "..."')
+        text = rest[1:-1]
+        if error := shell_error(text):
+            return bad(error)
+        return Command("shell", {"text": text}, f'shell "{text}"', index)
 
     if verb in STRING_VERBS:
         quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]

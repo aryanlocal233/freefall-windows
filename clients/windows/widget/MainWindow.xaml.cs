@@ -52,6 +52,7 @@ namespace FreefallWidget
         private static readonly Geometry BangGeometry = Geometry.Parse("M8,2.5 L8,10.2 M8,15.4 L8,16.2");
 
         private readonly CliRunner _runner;
+        private readonly AgentCursor _cursor = new AgentCursor();
         private readonly DispatcherTimer _timer;
         private readonly DispatcherTimer _pulseTimer;
         private readonly Dictionary<string, FeedRow> _rows = new Dictionary<string, FeedRow>();
@@ -413,6 +414,12 @@ namespace FreefallWidget
             string s = CliText.StripStamp(raw ?? "").TrimEnd();
             if (s.Length == 0) return;
 
+            if (s.StartsWith("[cursor] ", StringComparison.Ordinal))
+            {
+                _cursor.Show(s.Substring("[cursor] ".Length));
+                return;
+            }
+
             // Any line printed while a confirmation panel is up means the CLI
             // is no longer waiting on it (answered or timed out).
             if (ConfirmPanel.Visibility == Visibility.Visible)
@@ -518,7 +525,11 @@ namespace FreefallWidget
             SetStatus("Needs you", Hold, true);
             try { System.Media.SystemSounds.Exclamation.Play(); } catch (Exception) { }
             Activate();
-            AllowButton.Focus();
+            // A stray Enter must not approve a command or lend the mouse.
+            if (prompt.Command.StartsWith("shell ", StringComparison.Ordinal) || prompt.Reason.Contains("mouse"))
+                DenyButton.Focus();
+            else
+                AllowButton.Focus();
             ConfirmPanel.BringIntoView();
         }
 
@@ -542,6 +553,7 @@ namespace FreefallWidget
 
         private void OnExited(int code)
         {
+            _cursor.Remove();
             _timer.Stop();
             UpdateTimer();
             bool wasStopping = _stopping;
