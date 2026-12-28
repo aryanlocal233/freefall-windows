@@ -136,6 +136,7 @@ _WINDOWS_DEFAULT_LINKS = """open "https://example.com" or open "mailto:user@exam
 _WINDOWS_DEFAULT_HINT = """- Use Windows' default apps unless the user names one. To open a site or a known web search URL in the default browser, use open with its full HTTP(S) URL instead of starting a browser or typing the address. Use a mailto link to open a draft in the default mail app.
 - For files, open them in File Explorer to use their Windows file association. Start an app by name when the user requests that app.
 - After opening a page or app, stop the turn and check the next screenshot. Do not reopen it just because it is loading. If needed, use one wait and then look again. For tasks with several goals, finish each one before saying done.
+- To open a folder, press win+e, then click the folder in File Explorer's sidebar. Do not type its path and press Return.
 - When using a form, use its visible Search button instead of pressing Return into a field whose focus is unknown. Leave approval for risky actions such as deleting, sending, or paying to the safety gate."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'

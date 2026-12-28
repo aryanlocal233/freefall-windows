@@ -1245,6 +1245,10 @@ class ChatGPTProvider:
                             sent_lines += 1
                             yield Delta(line + "\n", attempt_len, attempt)
                             attempt_len += len(line) + 1
+                        if any(line.split()[:1] == ["done"] for line in lines):
+                            # Nothing after done runs: don't wait for Codex to
+                            # finish its turn (the finally below interrupts it).
+                            break
                         continue
                     await self._deny(client, msg)
                     raise ProviderError(

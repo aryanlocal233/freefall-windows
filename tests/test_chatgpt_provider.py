@@ -1135,7 +1135,7 @@ def test_a_cancel_that_lands_as_a_message_arrives_still_cancels_the_turn():
         await t.from_codex.put(
             {
                 "id": 7,
-                **note("item/tool/call", callId="c", tool="freefall_commands", arguments={"lines": ['done "ok"']}),
+                **note("item/tool/call", callId="c", tool="freefall_commands", arguments={"lines": ['press tab']}),
             }
         )
 
@@ -1161,7 +1161,7 @@ def test_a_cancel_that_lands_as_a_message_arrives_still_cancels_the_turn():
             outcome["result"] = "cancelled"
 
     run_memory(turn, consume)
-    assert got == ['done "ok"\n']
+    assert got == ['press tab\n']
     assert outcome["result"] == "cancelled"
 
 
@@ -1443,3 +1443,42 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"\nDONE CHECK: {len(cmds)} dry-run command(s) {[c['line'] for c in cmds]}, "
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
+
+
+def test_the_reply_ends_at_done_without_waiting_for_codex_to_finish():
+    class Client:
+        closed = False
+        account = True
+        asked: list[str] = []
+
+        async def request(self, method, params, timeout=None):
+            self.asked.append(method)
+            return {"thread": {"id": "t"}} if method == "thread/start" else {"turn": {"id": "u"}}
+
+        def subscribe(self, thread_id):
+            queue = asyncio.Queue()
+            call = {"tool": chatgpt.TOOL_NAME, "callId": "c", "arguments": {"lines": ["press win+e", 'done "ok"']}}
+            queue.put_nowait({"id": 1, "method": "item/tool/call", "params": call})
+            return queue  # Codex never sends turn/completed
+
+        def unsubscribe(self, thread_id):
+            pass
+
+        async def reply(self, msg, result=None, error=None):
+            pass
+
+    client = Client()
+    provider = chatgpt.ChatGPTProvider(turn_timeout_s=5)
+
+    async def fake_client():
+        return client
+
+    provider._client = fake_client
+
+    async def run():
+        chunks = [str(c) async for c in provider.stream(MSGS)]
+        await asyncio.sleep(0)  # the interrupt is sent without being waited for
+        return chunks
+
+    assert asyncio.run(run()) == ["press win+e\n", 'done "ok"\n']
+    assert client.asked[-1] == "turn/interrupt"
