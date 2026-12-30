@@ -1,4 +1,4 @@
-"""One PowerShell line in a hidden window, for `shell "..."` (Windows CLI).
+"""One PowerShell line in a terminal window the user watches, for `shell "..."`.
 
 The caller asks the user before every run; nothing here approves anything.
 """
@@ -10,13 +10,18 @@ import base64
 import ctypes
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from typing import Callable
 
 MAX_SHELL_CHARS = 300
 TIMEOUT_S = 60.0
 MAX_OUTPUT_CHARS = 2_000
+# How long the window stays open after the command, to be read.
+LINGER_S = 10
 _MAX_READ_BYTES = 200_000
+SW_SHOWNOACTIVATE = 4  # shown without taking the keyboard from the app in use
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
 
 
@@ -45,21 +50,79 @@ def _child_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not _SECRET_NAME.search(k)}
 
 
-def _argv(command: str) -> list[str]:
-    script = (
-        "$ProgressPreference='SilentlyContinue';"
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;\n"
-        # Errors as plain text in the output, not as PowerShell's XML on stderr.
-        "& {\n" + command + "\n} 2>&1 | Out-String -Width 200"
+def _foreground() -> int | None:
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    return user32.GetForegroundWindow()
+
+
+def _is_console(window: int | None) -> bool:
+    name = ctypes.create_unicode_buffer(64)
+    ctypes.WinDLL("user32").GetClassNameW(ctypes.c_void_p(window), name, len(name))
+    return name.value == "ConsoleWindowClass"
+
+
+def _give_focus_back(window: int) -> None:
+    """Windows gives a new console the keyboard; hand it back to the app that
+    had it. The terminal stays on screen."""
+    user32 = ctypes.WinDLL("user32")
+    kernel32 = ctypes.WinDLL("kernel32")
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    ours = kernel32.GetCurrentThreadId()
+    theirs = user32.GetWindowThreadProcessId(_foreground(), None)
+    user32.AttachThreadInput(ours, theirs, True)
+    try:
+        user32.SetForegroundWindow(window)
+    finally:
+        user32.AttachThreadInput(ours, theirs, False)
+
+
+def _script(command: str, result: str, linger: int) -> str:
+    """Show the command, run it with its output on screen, then save that
+    output and an exit code to `result`."""
+
+    def literal(text: str) -> str:
+        return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.b64encode(
+            text.encode("utf-8")
+        ).decode("ascii") + "'))"
+
+    return "\n".join(
+        [
+            "$ProgressPreference='SilentlyContinue'",
+            "$Host.UI.RawUI.WindowTitle='Freefall terminal'",
+            f"$command = {literal(command)}",
+            f"$result = {literal(result)}",
+            "Write-Host ('PS ' + $PWD.Path + '> ') -ForegroundColor DarkYellow -NoNewline",
+            "Write-Host $command",
+            "$lines = New-Object Collections.Generic.List[string]",
+            "$code = 0",
+            "$Error.Clear()",
+            "try {",
+            "  & ([scriptblock]::Create($command)) 2>&1 | Out-String -Stream -Width 200 |",
+            "    ForEach-Object { $lines.Add($_); Write-Host $_ }",
+            "  if ($Error.Count) { $code = 1 }",
+            "} catch {",
+            "  $code = 1; $lines.Add([string]$_); Write-Host $_ -ForegroundColor Red",
+            "}",
+            "[IO.File]::WriteAllText($result + '.part', [string]$code + \"`n\" + ($lines -join \"`n\"))",
+            "Move-Item -LiteralPath ($result + '.part') -Destination $result",
+            f"Write-Host \"`nDone. This window closes in {linger} s.\" -ForegroundColor DarkGray",
+            f"Start-Sleep {linger}",
+        ]
     )
+
+
+def _argv(script: str) -> list[str]:
     root = os.environ.get("SystemRoot", r"C:\Windows")
     return [
+        # conhost, not the default terminal app, so the window can open
+        # without taking the keyboard focus.
+        os.path.join(root, "System32", "conhost.exe"),
         os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
-        "-OutputFormat",
-        "Text",
         "-EncodedCommand",
         base64.b64encode(script.encode("utf-16-le")).decode("ascii"),
     ]
@@ -73,46 +136,51 @@ def _kill_tree(pid: int) -> None:
     )
 
 
-async def run(command: str, stopped: Callable[[], bool] = lambda: False, timeout: float = TIMEOUT_S) -> tuple[int | None, str]:
-    """(exit code, output). Exit code None: stopped or timed out."""
-    proc = subprocess.Popen(
-        _argv(command),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        cwd=os.path.expanduser("~"),
-        env=_child_env(),
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    chunks: list[bytes] = []
-
-    def drain() -> None:
-        size = 0
-        assert proc.stdout is not None
-        while piece := proc.stdout.read1(4096):
-            if size < _MAX_READ_BYTES:
-                chunks.append(piece)
-                size += len(piece)
-
-    reader = asyncio.ensure_future(asyncio.to_thread(drain))
-    loop = asyncio.get_running_loop()
-    end = loop.time() + timeout
-    note = ""
+async def run(
+    command: str,
+    stopped: Callable[[], bool] = lambda: False,
+    timeout: float = TIMEOUT_S,
+    linger: int = LINGER_S,
+) -> tuple[int | None, str]:
+    """(exit code, output). Exit code None: stopped, timed out or closed."""
+    folder = tempfile.mkdtemp(prefix="freefall-shell-")
+    result = os.path.join(folder, "result.txt")
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = SW_SHOWNOACTIVATE
+    before = _foreground()
+    handed_back = before is None or _is_console(before)
     try:
-        while proc.poll() is None:
+        proc = subprocess.Popen(
+            _argv(_script(command, result, linger)),
+            cwd=os.path.expanduser("~"),
+            env=_child_env(),
+            startupinfo=info,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        started = loop.time()
+        while not os.path.exists(result) or (not handed_back and loop.time() < started + 1.5):
+            if not handed_back and _is_console(_foreground()):
+                _give_focus_back(before)
+                handed_back = True
+            if os.path.exists(result):
+                await asyncio.sleep(0.05)
+                continue
             if stopped() or loop.time() > end:
                 note = "stopped" if stopped() else f"timed out after {timeout:.0f} s"
                 await asyncio.to_thread(_kill_tree, proc.pid)
-                break
+                return None, f"{note}."
+            if proc.poll() is not None and not os.path.exists(result):
+                return None, "the terminal window closed before the command finished."
             await asyncio.sleep(0.05)
-        # A program the command left running may keep the pipe open.
-        await asyncio.wait({reader}, timeout=2.0)
+        with open(result, "rb") as saved:
+            data = saved.read(_MAX_READ_BYTES).decode("utf-8-sig", "replace")
+        code, _, output = data.partition("\n")
+        output = output.strip()
+        if len(output) > MAX_OUTPUT_CHARS:
+            output = output[:MAX_OUTPUT_CHARS] + " ...(cut)"
+        return int(code), output
     finally:
-        if proc.poll() is None:
-            _kill_tree(proc.pid)
-    output = b"".join(chunks).decode("utf-8", "replace").strip()
-    if len(output) > MAX_OUTPUT_CHARS:
-        output = output[:MAX_OUTPUT_CHARS] + " ...(cut)"
-    if note:
-        return None, f"{note}. {output}".strip()
-    return proc.poll(), output
+        shutil.rmtree(folder, ignore_errors=True)

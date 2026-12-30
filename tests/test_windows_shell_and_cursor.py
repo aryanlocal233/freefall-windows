@@ -64,12 +64,12 @@ def test_without_a_borrowed_mouse_no_pointer_event_is_posted():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows terminal")
-def test_shell_runs_hidden_and_returns_output_and_errors_as_text():
+def test_shell_runs_in_its_window_and_returns_output_and_errors_as_text():
     from freefall.act import win_terminal
 
-    code, out = asyncio.run(win_terminal.run('Write-Output "hello"; Get-Item C:\\no-such-thing'))
+    code, out = asyncio.run(win_terminal.run('Write-Output "hello"; Get-Item C:\\no-such-thing', linger=0))
     assert "hello" in out and "no-such-thing" in out and "CLIXML" not in out
-    code, out = asyncio.run(win_terminal.run("Start-Sleep 30", timeout=2))
+    code, out = asyncio.run(win_terminal.run("Start-Sleep 30", timeout=4, linger=0))
     assert code is None and "timed out" in out
 
 

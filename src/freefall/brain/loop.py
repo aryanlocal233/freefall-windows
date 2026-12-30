@@ -2409,7 +2409,7 @@ class Brain:
         elif self.cfg.dry_run:
             why = "simulated, not run"
         elif not await self._ask_terminal(
-            self.gate.confirm, cmd, Verdict("confirm", "runs a command on your PC, in a hidden window", force=True)
+            self.gate.confirm, cmd, Verdict("confirm", "runs a command on your PC, in a terminal window you can see", force=True)
         ):
             why = "not confirmed"
             self._denied_shell.add(command)

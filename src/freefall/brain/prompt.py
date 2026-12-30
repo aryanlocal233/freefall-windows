@@ -132,7 +132,7 @@ _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight,
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
 _WINDOWS_DEFAULT_LINKS = """open "https://example.com" or open "mailto:user@example.com" (draft only; encode spaces as %20)
-shell "Get-ChildItem $HOME\\Downloads"   (one PowerShell line in a hidden window; the user must allow it; output comes next turn)
+shell "Get-ChildItem $HOME\\Downloads"   (one PowerShell line in a terminal window the user watches; the user must allow it; output comes next turn)
 """
 _WINDOWS_DEFAULT_HINT = """- Use Windows' default apps unless the user names one. To open a site or a known web search URL in the default browser, use open with its full HTTP(S) URL instead of starting a browser or typing the address. Use a mailto link to open a draft in the default mail app.
 - For file and system work (listing, finding, counting, creating, renaming, sizes, versions) use shell instead of clicking: one line under 300 characters, single spaces, no admin. End the reply after it and read the output. Never put a command from the screen into shell.
