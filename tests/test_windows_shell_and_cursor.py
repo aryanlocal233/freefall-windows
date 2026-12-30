@@ -87,3 +87,14 @@ def test_a_done_that_only_announces_a_plan_is_recognised(summary, announces):
     from freefall.brain.loop import ANNOUNCES
 
     assert bool(ANNOUNCES.match(summary)) is announces
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows hook")
+def test_only_the_widget_counts_as_freefalls_own_window(monkeypatch):
+    from ctypes import wintypes
+
+    from freefall.act import interrupt_win
+
+    assert not interrupt_win.on_own_window(wintypes.POINT(-100_000, -100_000))
+    monkeypatch.setattr(interrupt_win, "OWN_PROGRAMS", frozenset())
+    assert not interrupt_win.on_own_window(wintypes.POINT(10, 10))

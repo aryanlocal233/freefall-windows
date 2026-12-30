@@ -83,6 +83,42 @@ def mouse_event(wparam: int, info: MSLLHOOKSTRUCT) -> tuple[str, bool] | None:
     return kind, int(info.dwExtraInfo) == OUR_TAG
 
 
+# The window that shows Freefall's Allow and Deny buttons. A click there is the
+# user answering Freefall, not taking over from it.
+OWN_PROGRAMS = frozenset({"freefall-widget.exe"})
+
+
+def on_own_window(point) -> bool:
+    """True when the screen point is on a window of Freefall's own widget."""
+    user32 = ctypes.WinDLL("user32")
+    kernel32 = ctypes.WinDLL("kernel32")
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(user32.WindowFromPoint(point), ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+    if not process:
+        return False
+    try:
+        path = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(path))
+        if not kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)):
+            return False
+        return path.value.rsplit("\\", 1)[-1].lower() in OWN_PROGRAMS
+    finally:
+        kernel32.CloseHandle(process)
+
+
 def _api():
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -132,10 +168,12 @@ def run_hook(monitor) -> None:
     def mouse_proc(n_code, wparam, lparam):
         if n_code >= 0:
             try:
-                parsed = mouse_event(int(wparam), MSLLHOOKSTRUCT.from_address(int(lparam)))
+                info = MSLLHOOKSTRUCT.from_address(int(lparam))
+                parsed = mouse_event(int(wparam), info)
                 if parsed:
                     kind, tagged = parsed
-                    monitor.handle(kind, None, tagged)
+                    if not (kind == "mouse_down" and on_own_window(info.pt)):
+                        monitor.handle(kind, None, tagged)
             except Exception:
                 pass
         return user32.CallNextHookEx(None, n_code, wparam, lparam)

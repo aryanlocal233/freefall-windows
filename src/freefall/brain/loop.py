@@ -1065,6 +1065,7 @@ class Brain:
         self.confirmed: list[str] = []
         # Own-cursor mode: did the user lend the real mouse this run (None: not asked).
         self._mouse_lent: bool | None = None
+        self._denied_shell: set[str] = set()
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`). Only the planner prompt
         # reads it: the safety checker's context keeps the bare lines.
@@ -1271,9 +1272,9 @@ class Brain:
             # switch (Esc twice) and a mouse takeover still stop the line.
             self._log("interrupt_ignored", reason=reason)
             return
-        if reason in PROMPT_MOUSE and self._holds_prompt_mouse(reason, time.monotonic() if at is None else at):
-            return
         if reason in OWN_CURSOR_IGNORES and getattr(self.executor.backend, "own_cursor", False):
+            return
+        if reason in PROMPT_MOUSE and self._holds_prompt_mouse(reason, time.monotonic() if at is None else at):
             return
         self._takeover(reason)
 
@@ -2399,7 +2400,9 @@ class Brain:
         exact command, whatever the confirmations setting."""
         command = cmd.args["text"]
         why = None
-        if not self.cfg.windows_cli or self.cfg.app_client or self.gate.confirm is None:
+        if command in self._denied_shell:
+            why = "you already said no to it"
+        elif not self.cfg.windows_cli or self.cfg.app_client or self.gate.confirm is None:
             why = "shell is not available here"
         elif win_terminal.is_admin():
             why = "shell does not run while Freefall runs as administrator"
@@ -2409,6 +2412,7 @@ class Brain:
             self.gate.confirm, cmd, Verdict("confirm", "runs a command on your PC, in a hidden window", force=True)
         ):
             why = "not confirmed"
+            self._denied_shell.add(command)
         timing.dispatched_t = self.clock.now()
         if not self.cfg.dry_run:
             self._log("confirm_asked", line=redact(cmd.as_written), ok=why is None)
