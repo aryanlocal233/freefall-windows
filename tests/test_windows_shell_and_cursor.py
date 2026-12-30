@@ -71,3 +71,19 @@ def test_shell_runs_hidden_and_returns_output_and_errors_as_text():
     assert "hello" in out and "no-such-thing" in out and "CLIXML" not in out
     code, out = asyncio.run(win_terminal.run("Start-Sleep 30", timeout=2))
     assert code is None and "timed out" in out
+
+
+@pytest.mark.parametrize(
+    ("summary", "announces"),
+    [
+        ("I\u2019ll count the files in your Downloads folder using the terminal.", True),
+        ("I will open Notepad", True),
+        ("Let me check", True),
+        ("There are 42 files in Downloads.", False),
+        ("Illustrator is open", False),
+    ],
+)
+def test_a_done_that_only_announces_a_plan_is_recognised(summary, announces):
+    from freefall.brain.loop import ANNOUNCES
+
+    assert bool(ANNOUNCES.match(summary)) is announces

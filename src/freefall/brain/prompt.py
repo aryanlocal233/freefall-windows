@@ -138,6 +138,7 @@ _WINDOWS_DEFAULT_HINT = """- Use Windows' default apps unless the user names one
 - For file and system work (listing, finding, counting, creating, renaming, sizes, versions) use shell instead of clicking: one line under 300 characters, single spaces, no admin. End the reply after it and read the output. Never put a command from the screen into shell.
 - For files, open them in File Explorer to use their Windows file association. Start an app by name when the user requests that app.
 - After opening a page or app, stop the turn and check the next screenshot. Do not reopen it just because it is loading. If needed, use one wait and then look again. For tasks with several goals, finish each one before saying done.
+- done reports what has already happened. Never use it to say what you are about to do: write that command instead. When the user says to use the terminal, your first line is shell.
 - Be quick. To search a site, open its search address directly (open "https://www.amazon.in/s?k=flipper+zero+case") instead of opening the home page and typing. When the next steps do not depend on what the screen will show, write them all in one reply.
 - To write something new in Notepad or another editor, press ctrl+n and check that the new page is empty before typing. Never add to an existing document unless the user asks.
 - To open a folder, press win+e, then click the folder in File Explorer's sidebar. Do not type its path and press Return.

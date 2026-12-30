@@ -139,6 +139,11 @@ PROMPT_MOUSE = frozenset({"user mouse_move", "user mouse_down"})
 RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).
+# A `done` that only announces what it is about to do.
+ANNOUNCES = re.compile(r"^\W*(i\s*['’]?\s*(ll|will|am going to|m going to)\b|let me\b|going to\b)", re.I)
+# Own-cursor mode: the user keeps their pointer, so moving or scrolling it is
+# not a takeover. A click or a key still is: it can move the keyboard focus.
+OWN_CURSOR_IGNORES = frozenset({"user mouse_move", "user scroll"})
 STOPPED_BEFORE_SEND = "stopped_before_send"
 # The line went to the app and no answer came back in time. It may have run, so
 # it is reported as unknown, never as failed: "failed" invites the planner to
@@ -1267,6 +1272,8 @@ class Brain:
             self._log("interrupt_ignored", reason=reason)
             return
         if reason in PROMPT_MOUSE and self._holds_prompt_mouse(reason, time.monotonic() if at is None else at):
+            return
+        if reason in OWN_CURSOR_IGNORES and getattr(self.executor.backend, "own_cursor", False):
             return
         self._takeover(reason)
 
@@ -5547,6 +5554,20 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                if (
+                    self.cfg.windows_cli
+                    and not self.cfg.dry_run
+                    and not self._ran_action
+                    and ANNOUNCES.match(summary)
+                    and turn < self.cfg.max_turns
+                ):
+                    self.print("done only announced a plan; asking for the action")
+                    self.feedback.append(
+                        "You wrote done, but nothing has run yet: your summary only says what you will do. "
+                        "Write the command that does it now (for terminal work, a shell line). No done."
+                    )
+                    self._done_summary = None
+                    continue
                 # A live Windows run with the local decider has nothing that
                 # can see the screen: a done written beside the actions it
                 # claims is a guess. The model looks at the result first.
