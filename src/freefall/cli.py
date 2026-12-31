@@ -133,6 +133,7 @@ def _key_vendor(spec: str) -> str | None:
         "whisper-local",
         "chatgpt",
         "codex",
+        "claude-code",
         "parakeet",
         "canary",
         "whisper",
@@ -1296,6 +1297,8 @@ async def _run_async(args, cfg: Config) -> int:
         if voice_task:
             voice_task.cancel()
         await aclose_all()
+        if close_provider := getattr(provider, "aclose", None):
+            await close_provider()  # a process kept ready for the next turn
 
     if n > 1:
         out(queue.report(ended, n))

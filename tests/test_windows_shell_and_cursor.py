@@ -64,12 +64,12 @@ def test_without_a_borrowed_mouse_no_pointer_event_is_posted():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows terminal")
-def test_shell_runs_in_its_window_and_returns_output_and_errors_as_text():
+def test_shell_runs_hidden_and_returns_output_and_errors_as_text():
     from freefall.act import win_terminal
 
-    code, out = asyncio.run(win_terminal.run('Write-Output "hello"; Get-Item C:\\no-such-thing', linger=0))
+    code, out = asyncio.run(win_terminal.run('Write-Output "hello"; Get-Item C:\\no-such-thing', ))
     assert "hello" in out and "no-such-thing" in out and "CLIXML" not in out
-    code, out = asyncio.run(win_terminal.run("Start-Sleep 30", timeout=4, linger=0))
+    code, out = asyncio.run(win_terminal.run("Start-Sleep 30", timeout=4))
     assert code is None and "timed out" in out
 
 
@@ -145,3 +145,53 @@ def test_the_windows_prompt_says_to_look_before_writing_about_a_page():
 
     text = system_prompt(platform="windows", windows_default_links=True)
     assert "before a screenshot has shown them" in text and "A shell line ends your reply" in text
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Start-Process notepad",
+        "Start-Process calc",
+        r"Start-Process explorer $HOME\Downloads",
+        r"Start-Process notepad $HOME\Documents\notes.txt",
+        r"'one','two (2)' | Out-File -NoClobber -Encoding utf8 -FilePath $HOME\Documents\my notes.txt",
+    ],
+)
+def test_opening_an_app_or_writing_a_new_note_is_harmless(command):
+    from freefall.act.win_terminal import harmless
+
+    assert harmless(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Start-Process cmd",
+        "Start-Process notepad; calc",
+        r"Start-Process notepad $HOME\Documents\a.bat",
+        r"Start-Process explorer $HOME\Downloads\setup.exe",
+        r"'x' | Out-File -FilePath $HOME\Documents\a.txt",
+        r"'x' | Out-File -NoClobber -FilePath $HOME\Documents\a.ps1",
+        r"'x' | Out-File -NoClobber -FilePath $HOME\Documents\..\a.txt",
+        r"'x' | Out-File -NoClobber -FilePath $HOME\AppData\a.txt",
+        r"'$(calc)' + (calc) | Out-File -NoClobber -FilePath $HOME\Documents\a.txt",
+        '"$(calc)" | Out-File -NoClobber -FilePath $HOME\\Documents\\a.txt',
+        "'a\u201b; calc; \u201b' | Out-File -NoClobber -FilePath $HOME\\Documents\\a.txt",
+        r"'x' | Out-File -NoClobber -FilePath $HOME\Documents\a.txt; calc",
+    ],
+)
+def test_anything_that_could_overwrite_or_run_still_asks(command):
+    from freefall.act.win_terminal import harmless
+
+    assert not harmless(command)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows terminal")
+def test_a_new_note_is_never_overwritten(tmp_path):
+    from freefall.act import win_terminal
+
+    note = tmp_path / "n.txt"
+    write = f"'one','two' | Out-File -NoClobber -Encoding utf8 -FilePath {note}"
+    assert asyncio.run(win_terminal.run(write))[0] == 0
+    assert asyncio.run(win_terminal.run(write.replace("one", "other")))[0] == 1
+    assert note.read_text(encoding="utf-8-sig").split() == ["one", "two"]

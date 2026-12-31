@@ -2,9 +2,11 @@
 
 ### Added in this fork (Windows, experimental)
 
+- **Claude plan sign-in**: `provider = "claude-code:sonnet"` plans through your own Claude Code CLI (run `claude` once to sign in; no API key). The CLI runs with every tool, MCP server, hook and plugin off, so it can only write text. Screenshots go to Anthropic and requests count against your Claude plan's limits.
+- **Fewer pop-ups when typing**: Freefall reads which text box has focus (Notepad, browsers, Start search) so typing a sentence no longer asks every time.
 - **Its own cursor** (widget): left clicks go through Windows UI Automation, so your pointer stays where it is, and an orange cursor shows where Freefall is working. When a step needs the real mouse (drag, scroll, double or right click, or an app without UI Automation support), it asks once per task. The keyboard is still shared.
-- **Terminal**: `shell "..."` runs one PowerShell line in a window you can watch, with no admin rights. Every command is shown to you and runs only after you click Allow. Its output is sent to your AI provider, so read a command before allowing it: text on your screen can try to talk the model into running one.
-- **Smart approvals** (off by default): create an empty file `~/.config/freefall/smart_approvals` and simple listing and counting commands run without asking, as does borrowing the mouse. Other commands and Freefall's safety confirmations still ask.
+- **Hidden terminal**: `shell "..."` runs one PowerShell line with no window and no admin rights. Every command is shown to you and runs only after you click Allow. Its output is sent to your AI provider, so read a command before allowing it: text on your screen can try to talk the model into running one.
+- **Smart approvals** (off by default): create an empty file `~/.config/freefall/smart_approvals` and listing and counting commands, opening Notepad, Calculator, Paint or Explorer, and creating a new text file (never overwriting) run without asking, as does borrowing the mouse. Other commands and Freefall's safety confirmations still ask.
 
 <h1 align="center">
   <picture>

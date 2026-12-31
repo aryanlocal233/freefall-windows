@@ -2192,7 +2192,8 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     only the editor itself, named as one. Never one that, or whose
     surroundings, read like a chat, a prompt or a terminal."""
     app = (app or "").lower()
-    if app not in EDITOR_APPS or str(el.get("role") or "") not in MULTILINE_ROLES:
+    plain = bool(el.get("plain_editor"))  # Windows CLI: Notepad, from act/win_focus.py
+    if not (plain or app in EDITOR_APPS) or str(el.get("role") or "") not in MULTILINE_ROLES:
         return False
     around = [n.replace("_", " ") for n in element_surroundings(el)]  # "terminal_output" is a terminal
     if any(CHAT_LIKE.search(n) or TERMINAL_LIKE.search(n) for n in around):
@@ -3627,6 +3628,8 @@ class SafetyGate:
             return False
         if submits_one_line(cmd.args["text"]) and all(search_or_address_field(e) or _safari_bar(e) for e in els):
             return True
+        if all(e.get("plain_editor") for e in els):  # Windows CLI: Notepad (act/win_focus.py)
+            return all(editor_text_area(e, app) for e in els)
         if self.platform != "macos" or not app:
             return False
         return all(editor_text_area(e, app) for e in els)

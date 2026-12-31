@@ -9,7 +9,7 @@ One command per line; a line is executed as soon as its newline arrives.
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
-    shell "Get-Date"   (Windows CLI: one PowerShell line, visible window, asks
+    shell "Get-Date"   (Windows CLI: one PowerShell line, hidden window, asks
                                        the user every time)
     open "Safari" | open "Downloads"  (open or bring forward an app, or open a
                                        folder; the client resolves the name)

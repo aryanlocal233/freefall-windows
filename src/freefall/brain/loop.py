@@ -32,7 +32,7 @@ from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock, timing_header
 from .. import draw
 from ..elements import ElementTable
-from ..act import win_terminal
+from ..act import win_focus, win_terminal
 from ..commands import (
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
@@ -77,6 +77,7 @@ from ..safety.gate import (
     SECURE_FIELD,
     TEXT_VERBS,
     UNKNOWN_FOCUS,
+    MULTILINE_REASON,
     SafetyGate,
     Verdict,
     _unside,
@@ -2369,6 +2370,27 @@ class Brain:
         finally:
             self.gate.confirm = confirm
 
+    async def _look_at_focus(self, cmd: Command, verdict: Verdict, frame: Frame | None, sends) -> Verdict:
+        """Windows CLI: no client reports keyboard focus, so a typed sentence
+        asked every time. Read the focused box now, after the earlier lines
+        ran, and have the gate judge the line by it."""
+        if (
+            not self.cfg.windows_cli
+            or self.cfg.dry_run
+            or cmd.verb != "type"
+            or verdict.action != "confirm"
+            or not (verdict.reason == MULTILINE_REASON or verdict.reason.endswith(UNKNOWN_FOCUS))
+        ):
+            return verdict
+        box = await asyncio.to_thread(win_focus.focused_box)
+        # A line break is Return: only an editor where that is just a new line.
+        if box is None or (has_line_break(cmd.args["text"]) and not box.get("plain_editor")):
+            return verdict
+        context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+        again = await self.gate.assess(cmd, frame, context, targets=[box], focus=[box], held=set(self.gate.held))
+        self._log("focus_read", role=box["role"], action=again.action)
+        return self._blind_commit_verdict(cmd, self._resend_verdict(cmd, again, sends))
+
     def _replan_unknown_return(self, cmd: Command, verdict: Verdict, timing: ActionTiming) -> bool:
         """Use a visible control instead of asking permission to press an unidentified field."""
         if (
@@ -2410,15 +2432,15 @@ class Brain:
             why = "shell does not run while Freefall runs as administrator"
         elif self.cfg.dry_run:
             why = "simulated, not run"
-        elif win_terminal.smart_approvals() and win_terminal.read_only(command):
-            self.print("  read-only command: running without asking")
+        elif win_terminal.smart_approvals() and win_terminal.harmless(command):
+            self.print("  harmless command: running without asking")
         elif not await self._ask_terminal(
-            self.gate.confirm, cmd, Verdict("confirm", "runs a command on your PC, in a terminal window you can see", force=True)
+            self.gate.confirm, cmd, Verdict("confirm", "runs a command on your PC, in a hidden window", force=True)
         ):
             why = "not confirmed"
             self._denied_shell.add(command)
         timing.dispatched_t = self.clock.now()
-        if not self.cfg.dry_run and not (win_terminal.smart_approvals() and win_terminal.read_only(command)):
+        if not self.cfg.dry_run and not (win_terminal.smart_approvals() and win_terminal.harmless(command)):
             self._log("confirm_asked", line=redact(cmd.as_written), ok=why is None)
         if why is not None or self._stopping():
             why = why or "interrupted"
@@ -3090,6 +3112,7 @@ class Brain:
             assessed = self._blind_commit_verdict(
                 cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
             )
+            assessed = await self._look_at_focus(cmd, assessed, frame, sends)
             if self._replan_unknown_return(cmd, assessed, timing):
                 return
             verdict = await self._finalize(cmd, assessed)
