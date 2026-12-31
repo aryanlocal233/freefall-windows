@@ -138,3 +138,10 @@ def test_anything_else_still_asks(command):
     from freefall.act.win_terminal import read_only
 
     assert not read_only(command)
+
+
+def test_the_windows_prompt_says_to_look_before_writing_about_a_page():
+    from freefall.brain.prompt import system_prompt
+
+    text = system_prompt(platform="windows", windows_default_links=True)
+    assert "before a screenshot has shown them" in text and "A shell line ends your reply" in text

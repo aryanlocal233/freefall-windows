@@ -1066,6 +1066,8 @@ class Brain:
         # Own-cursor mode: did the user lend the real mouse this run (None: not asked).
         self._mouse_lent: bool | None = None
         self._denied_shell: set[str] = set()
+        # A shell line ran in this reply: the rest of it is skipped.
+        self._after_shell = False
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`). Only the planner prompt
         # reads it: the safety checker's context keeps the bare lines.
@@ -2427,6 +2429,7 @@ class Brain:
             self._finish_timing(timing)
             return
         timing.extra["verdict"] = "allow"
+        self._after_shell = True
         try:
             code, output = await win_terminal.run(command, stopped=self._stopping)
         except OSError as exc:
@@ -2913,6 +2916,17 @@ class Brain:
                 await self._release_held_keys(timing, frame)
             return
         if "draw_checked" not in timing.extra and self.refuses_draw(cmd, timing, assessment):
+            return
+        if self._after_shell:
+            # The lines after a command were written without its output.
+            if assessment is not None:
+                assessment.cancel()
+            self._not_run(cmd)
+            self.print(f"  SKIPPED {cmd.verb}: waiting to read the command's output first")
+            timing.dispatched_t = self.clock.now()
+            timing.extra.update(verdict="deny", skipped=True)
+            self.confirmed.append(f"{cmd.as_written} (skipped: written before the command output was read)")
+            self._finish_timing(timing)
             return
         if cmd.verb == "shell":
             if assessment is not None:
@@ -3615,6 +3629,7 @@ class Brain:
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False
+        self._after_shell = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         self._plan_app_lost = False
