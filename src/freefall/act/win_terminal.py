@@ -39,6 +39,45 @@ def shell_error(text: str) -> str | None:
     return None
 
 
+# Smart approvals (off unless this file exists): read-only commands and borrowing
+# the mouse go without asking.
+SMART_FLAG = os.path.join(os.path.expanduser("~"), ".config", "freefall", "smart_approvals")
+_READ_ONLY = frozenset(
+    {
+        "get-childitem",
+        "get-item",
+        "get-date",
+        "get-location",
+        "get-psdrive",
+        "measure-object",
+        "sort-object",
+        "select-object",
+        "format-table",
+        "format-list",
+    }
+)
+
+
+def smart_approvals() -> bool:
+    return os.path.isfile(SMART_FLAG)
+
+
+def read_only(command: str) -> bool:
+    """True only for a plain pipeline of listing and counting cmdlets. Anything
+    unusual is False, which means the user is asked."""
+    counted = re.fullmatch(r"\((.*)\)\.Count", command.strip())
+    text = counted.group(1) if counted else command.strip()
+    text = re.sub(r"\$HOME(?![A-Za-z0-9_:])", "~", text)
+    # No variables, subexpressions, script blocks, redirects, chaining or calls.
+    if not re.fullmatch(r"[A-Za-z0-9_ ~\-\\:.,*|'\"]+", text):
+        return False
+    # A colon only after a drive letter (no Env:, registry or :: paths), and no
+    # network paths.
+    if ":" in re.sub(r"(?<![A-Za-z0-9_])[A-Za-z]:(?=\\)", "", text) or "\\\\" in text:
+        return False
+    return all(part.split() and part.split()[0].lower() in _READ_ONLY for part in text.split("|"))
+
+
 def is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())

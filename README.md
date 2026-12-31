@@ -4,6 +4,7 @@
 
 - **Its own cursor** (widget): left clicks go through Windows UI Automation, so your pointer stays where it is, and an orange cursor shows where Freefall is working. When a step needs the real mouse (drag, scroll, double or right click, or an app without UI Automation support), it asks once per task. The keyboard is still shared.
 - **Terminal**: `shell "..."` runs one PowerShell line in a window you can watch, with no admin rights. Every command is shown to you and runs only after you click Allow. Its output is sent to your AI provider, so read a command before allowing it: text on your screen can try to talk the model into running one.
+- **Smart approvals** (off by default): create an empty file `~/.config/freefall/smart_approvals` and simple listing and counting commands run without asking, as does borrowing the mouse. Other commands and Freefall's safety confirmations still ask.
 
 <h1 align="center">
   <picture>

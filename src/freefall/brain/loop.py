@@ -2408,13 +2408,15 @@ class Brain:
             why = "shell does not run while Freefall runs as administrator"
         elif self.cfg.dry_run:
             why = "simulated, not run"
+        elif win_terminal.smart_approvals() and win_terminal.read_only(command):
+            self.print("  read-only command: running without asking")
         elif not await self._ask_terminal(
             self.gate.confirm, cmd, Verdict("confirm", "runs a command on your PC, in a terminal window you can see", force=True)
         ):
             why = "not confirmed"
             self._denied_shell.add(command)
         timing.dispatched_t = self.clock.now()
-        if not self.cfg.dry_run:
+        if not self.cfg.dry_run and not (win_terminal.smart_approvals() and win_terminal.read_only(command)):
             self._log("confirm_asked", line=redact(cmd.as_written), ok=why is None)
         if why is not None or self._stopping():
             why = why or "interrupted"
@@ -3197,6 +3199,8 @@ class Brain:
                     self._skip_stopped(cmd, timing, held, typed_state)
                     return
         if res.error == NEEDS_MOUSE:
+            if self._mouse_lent is None and win_terminal.smart_approvals():
+                self._mouse_lent = True
             if self._mouse_lent is None:
                 self._mouse_lent = bool(
                     self.gate.confirm is not None

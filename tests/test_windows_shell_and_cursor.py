@@ -98,3 +98,43 @@ def test_only_the_widget_counts_as_freefalls_own_window(monkeypatch):
     assert not interrupt_win.on_own_window(wintypes.POINT(-100_000, -100_000))
     monkeypatch.setattr(interrupt_win, "OWN_PROGRAMS", frozenset())
     assert not interrupt_win.on_own_window(wintypes.POINT(10, 10))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"(Get-ChildItem $HOME\Downloads -File | Measure-Object).Count",
+        r"Get-ChildItem C:\Users -Directory | Sort-Object Name | Select-Object -First 5",
+        "Get-Date",
+    ],
+)
+def test_listing_and_counting_is_read_only(command):
+    from freefall.act.win_terminal import read_only
+
+    assert read_only(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"Remove-Item $HOME\Downloads\a.txt",
+        r"Get-ChildItem $HOME | Remove-Item",
+        "Get-Date; Remove-Item x",
+        "Get-Date & calc",
+        "Get-ChildItem (Remove-Item x)",
+        "(Get-Date).Count | Out-File x",
+        "Get-ChildItem | Select-Object @{n='a';e={calc}}",
+        "Get-Date > x",
+        "Get-ChildItem Env:",
+        "Get-ChildItem $env:APPDATA",
+        r"Get-ChildItem \\server\share",
+        r"Get-Content $HOME\.env",
+        "(Get-Date).Count; calc",
+        "gci | rm",
+        "Get-ChildItem |",
+    ],
+)
+def test_anything_else_still_asks(command):
+    from freefall.act.win_terminal import read_only
+
+    assert not read_only(command)
